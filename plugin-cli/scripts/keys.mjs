@@ -149,11 +149,11 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
     note: token.note ? plain(token.note, 100) : guesses[token.id] ? plain(guesses[token.id], 100) : null,
     guess: !token.note && Boolean(guesses[token.id]),
   }));
-  if (open > 0) step(data, 'tokens', 'now', 'Waiting for your answer about the tokens in the chat', { rows });
+  if (open > 0) step(data, 'tokens', 'now', 'Check the proposed projects in the chat', { rows });
   return {
     // The prompt's own table, drawn the same every time (round 4).
     preview: [
-      '| # | Token | Vercel project | Why | Note |',
+      '| # | API key | Vercel project | Why | Note |',
       '| --- | --- | --- | --- | --- |',
       ...rows.map(
         (row) =>
@@ -165,8 +165,8 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
     ].join('\n'),
     say:
       open > 0
-        ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet. A home is one or more of the team's Vercel projects, or the whole team.`
-        : `Each of the team's ${String(sorted.tokens.length)} Vercel tokens has a home.`,
+        ? `${String(open)} of the team's ${String(sorted.tokens.length)} API keys at Vercel, which it calls tokens, aren't matched yet. Each one's home is one or more of the team's Vercel projects, or the whole team.`
+        : `Each of the team's ${String(sorted.tokens.length)} API keys at Vercel, which it calls tokens, is matched to its home.`,
     next: open > 0 ? 'confirm_keys' : 'keys_sorted',
     tokens: sorted.tokens.map((token) => ({
       line: token.line,
@@ -189,6 +189,18 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
       flashlit: project.flashlit === null ? null : plain(project.flashlit),
     })),
   };
+}
+
+/**
+ * What the setup's last step says once its question is answered; null when no key has a home.
+ * @param {string} data
+ */
+export function matchedLine(data) {
+  const file = local.panelFile(data);
+  const tokens = keyLines(file.summaries.vercel, file.answers.vercel)?.tokens ?? [];
+  const left = tokens.filter((token) => !token.home).length;
+  if (left === tokens.length) return null;
+  return `API keys are matched to projects${left > 0 ? `, except ${String(left)}` : ''}`;
 }
 
 /**

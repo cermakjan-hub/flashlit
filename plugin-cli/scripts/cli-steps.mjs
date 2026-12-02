@@ -73,7 +73,7 @@ export async function installStep(data) {
 async function startSignIn(data, cli) {
   const started = await signIn(cli);
   const code = started.code ? `, checking the code is ${started.code}` : '';
-  step(data, 'vercel', 'now', `Vercel is open in your browser: approve the Vercel CLI's sign-in there${code}`, {
+  step(data, 'providers', 'now', `Approve the ${VERCEL.name} CLI's sign-in in your browser${code}`, {
     url: started.url,
   });
   return { ...started, checking: code };
@@ -89,8 +89,10 @@ export async function loginStep(data, wait) {
   if ('problem' in cli) return { say: cli.problem, next: 'install_cli', install: VERCEL.install };
   if (wait) {
     const seen = await signedIn(cli);
-    if (seen)
+    if (seen) {
+      step(data, 'providers', 'done', `${VERCEL.name} is connected`);
       return { say: `Your Vercel CLI is signed in (${list(seen.map((each) => shown(each.name)))}).`, next: 'status' };
+    }
     return seen === null
       ? { say: 'The sign-in ended without signing in. It can be started again.', next: 'login' }
       : { say: 'Not signed in yet.', next: 'login_wait' };

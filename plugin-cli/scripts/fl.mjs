@@ -7,7 +7,7 @@
 // The setup goes: connect, scan, one question, then each service the scan found (ADR 0088).
 //   start [dir]              where the setup begins: connect when this computer isn't; once it is, the
 //                            scan waits for the person's OK (next: scan)
-//   scan [dir]               look through the repo here, and say what it found; runs no CLI, sends nothing
+//   scan [dir]               scan the repo here, and say what it found; runs no CLI, sends nothing
 //   status [dir] --connect vercel | --skip vercel   the person's answer about connecting Vercel's CLI:
 //                            set it up, sign it in and wait for it, or choose a team; then read it in
 //                            the background and ask the one question that sends; --vercel when they
@@ -42,7 +42,7 @@ import { findOnPath, run } from './cli.mjs';
 import { cliStep, installStep, loginStep, plainTeams, signInHere } from './cli-steps.mjs';
 import { cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
-import { because, chooseKeys, keyLines, saveKeys, sortQuestion } from './keys.mjs';
+import { because, chooseKeys, keyLines, matchedLine, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelStatus, repoAt, repoKey, teamView } from './panel-data.mjs';
 import {
@@ -79,7 +79,7 @@ const print = (/** @type {unknown} */ value) => process.stdout.write(`${JSON.str
 const answer = (/** @type {string} */ say, /** @type {string} */ next, data = {}) => print({ say, next, ...data });
 const named = (/** @type {{ name?: unknown } | null | undefined} */ organization) =>
   organization?.name ? shown(organization.name) : 'Flashlit';
-const OFFLINE = { say: "This computer isn't connected to Flashlit yet.", next: 'connect' };
+const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
 /** How many Vercel projects a reading holds. @param {{ answers: { args: string[], body?: unknown }[] }} reading */
 const projectCount = (reading) =>
   reading.answers
@@ -114,6 +114,9 @@ async function main(data) {
   /** The repo's scan and the one question (`setup.mjs`); `said` when the person said it runs on Vercel. */
   const scanHere = (said = false) =>
     scanAnswer({ data, root: place.root, key, connected: organization !== null, said });
+
+  /** Whether the person chose to connect Vercel for this repo. @returns {boolean} */
+  const usesVercel = () => local.panelFile(data).scanned[key]?.usesVercel ?? false;
 
   /** Where the Vercel CLI's steps start from (`cli-steps.mjs`). */
   const cliAt = () => ({ data, config, key, connected: `Connected to ${named(organization)}.` });
@@ -165,7 +168,7 @@ async function main(data) {
       return {
         say: `${read} Nothing has been sent yet.`,
         next: 'confirm_send',
-        confirm: `Send Flashlit what I read of the Vercel team ${name}: all ${String(projects)} of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates?`,
+        confirm: `Share with Flashlit what I read of the Vercel team ${name}: all ${String(projects)} of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates?`,
       };
     }
     return { say: `${read} ${await sendReading(name)}`, next: 'done' };
@@ -210,9 +213,9 @@ async function main(data) {
     local.saveState(data, { providers: { ...state.providers, vercel: { sentAt: now, triedAt: now, problem: null } } });
     await keepView();
     const answered = stored?.summary?.account?.name;
-    if (team) return 'Sent it to Flashlit.';
+    if (team) return 'Synced it to Flashlit.';
     const projects = Array.isArray(reading.answers) ? projectCount(reading) : 0;
-    return `Read your Vercel team${answered ? ` ${shown(answered)}` : ''}: ${String(projects)} projects. Sent it to Flashlit.`;
+    return `Read your Vercel team${answered ? ` ${shown(answered)}` : ''}: ${String(projects)} projects. Synced it to Flashlit.`;
   };
 
   const keepView = async () => {
@@ -244,6 +247,9 @@ async function main(data) {
   const thenKeys = (/** @type {string} */ say) => {
     const question = sortQuestion(data);
     if (question?.next !== 'confirm_keys') {
+      // Every key had its home already; with no key, or no provider connected, the step is left out.
+      const matched = usesVercel() ? matchedLine(data) : null;
+      if (matched) step(data, 'tokens', 'done', matched);
       finishSetup(data);
       return answer(say, 'done');
     }
@@ -251,14 +257,13 @@ async function main(data) {
     return print({ ...question, say: `${say}\n${question.say}` });
   };
 
-  /** Connected: the panel shows the organization, then the scan, so the one question comes next. */
   // Connected: the panel shows the organization, and the scan waits for the person's OK, so it is a
   // step they see rather than one that slips by (round 4).
   const connectedThenScan = () => {
     step(data, 'connect', 'done', `Connected to ${named(organization)}`, { begin: true });
-    step(data, 'scan', 'now', 'Waiting for your OK in the chat to look through this repo; it sends nothing');
-    return answer(`This computer is connected to ${named(organization)}.`, 'scan', {
-      ask: 'Do you want me to look through this repo now? It runs on this computer and sends nothing.',
+    step(data, 'scan', 'now', 'Ready to scan this repo: answer in the chat. Nothing is sent.');
+    return answer(`Claude is connected to ${named(organization)}.`, 'scan', {
+      ask: 'Scan this repo now for the services it uses? It runs on this computer and sends nothing.',
     });
   };
 
@@ -266,9 +271,7 @@ async function main(data) {
     case 'start':
       // Connecting comes first, so the panel shows the organization before anything else happens.
       if (organization) return connectedThenScan();
-      step(data, 'connect', 'now', 'Claude opens Flashlit in your browser next, to connect this computer', {
-        begin: true,
-      });
+      step(data, 'connect', 'now', 'Approve the connection in your browser, which Claude opens next', { begin: true });
       return print(OFFLINE);
     case 'scan':
       return print(scanHere());
@@ -289,18 +292,18 @@ async function main(data) {
         const then = first.next === 'login' && organization ? await signInHere(cliAt()) : first;
         if (then.next !== 'send') return print(then);
         const team = 'team' in then && typeof then.team === 'string' ? ` to ${then.team}` : '';
-        step(data, 'vercel', 'done', `Your Vercel CLI is signed in${team}`);
+        step(data, 'providers', 'done', `${VERCEL.name} is connected`);
         // Read while the person reads the question: it sends nothing, and `send` then only sends.
         readAhead(SELF, data);
         return print({
-          say: `Your Vercel CLI is signed in${team}. I'm reading your Vercel team here while you decide; nothing goes before your yes.`,
+          say: `Vercel is connected through your Vercel CLI, signed in${team}. I'm reading your Vercel team here while you decide; nothing is shared before your yes.`,
           ...sendQuestion(data, key),
         });
       }
       // On a yes, from an older skill: the CLI's steps, then the send.
-      step(data, 'answer', 'done', 'You said yes');
+      step(data, 'answer', 'done', 'You approved what is shared');
       const then = await next();
-      if (then.next === 'send') step(data, 'vercel', 'done', 'Your Vercel CLI is signed in');
+      if (then.next === 'send' && usesVercel()) step(data, 'providers', 'done', `${VERCEL.name} is connected`);
       return print(then);
     }
     case 'install':
@@ -312,15 +315,15 @@ async function main(data) {
         cancelConnecting(data);
         clearSetup(data);
         return organization
-          ? answer(`Cancelled. This computer stays connected to ${named(organization)}.`, 'done')
-          : answer('Cancelled. Connect this computer when you are ready.', 'connect');
+          ? answer(`Cancelled. Claude stays connected to ${named(organization)}.`, 'done')
+          : answer('Cancelled. Connect Claude when you are ready.', 'connect');
       }
       /** The wait for the person's approval in the browser, and what comes after it. @param {string | undefined} url */
       const approval = async (/** @type {number} */ seconds, url) => {
         const result = await waitForApproval(data, base, seconds);
         if (result === 'waiting')
           return answer(
-            `Not approved yet: click Connect this computer in the browser.${url ? ` If the page didn't open: ${url}` : ''}`,
+            `Not approved yet: click Connect in the browser.${url ? ` If the page didn't open: ${url}` : ''}`,
             'connect_wait',
             url ? { url } : {},
           );
@@ -338,7 +341,7 @@ async function main(data) {
         if (flag('--panel')) {
           clearSetup(data);
           await keepView();
-          return answer(`This computer is connected to ${named(organization)}.`, 'done');
+          return answer(`Claude is connected to ${named(organization)}.`, 'done');
         }
         await keepView();
         return connectedThenScan();
@@ -347,18 +350,15 @@ async function main(data) {
       if (rest[0] === 'wait') return approval(seconds(rest[1]), undefined);
       const started = await connect(data, SELF, base);
       if ('error' in started) return answer(started.error, 'stop');
-      step(
-        data,
-        'connect',
-        'now',
-        "Flashlit is open in your browser: sign up or sign in with GitHub, then click Connect this computer. Only the computer's name goes.",
-        { begin: !flag('--panel'), url: started.url },
-      );
+      step(data, 'connect', 'now', "Approve the connection in your browser. Only this computer's name is sent.", {
+        begin: !flag('--panel'),
+        url: started.url,
+      });
       openBrowser(started.url, base);
       // The setup waits in the same run: one command where there were two (round 6).
       if (flag('--wait')) return approval(seconds(valueOf('--wait')), started.url);
       answer(
-        `Now connect this computer to Flashlit, once. I opened its page in your browser: sign up or sign in with GitHub, then click Connect this computer. If it didn't open: ${started.url}`,
+        `Now connect Claude to Flashlit, once on this computer. I opened its page in your browser: sign up or sign in with GitHub, then click Connect. If it didn't open: ${started.url}`,
         'connect_wait',
         { url: started.url },
       );
@@ -421,20 +421,18 @@ async function main(data) {
     case 'send': {
       if (!config || !organization) return print(OFFLINE);
       // Run on the person's yes to sending (ADR 0081).
-      step(data, 'answer', 'done', 'You said yes');
-      const usesVercel = local.panelFile(data).scanned[key]?.usesVercel ?? false;
+      step(data, 'answer', 'done', 'You approved what is shared');
+      const reads = usesVercel();
       let vercelSent = '';
+      step(data, 'send', 'now', reads ? `Reading ${VERCEL.name}, then syncing it with the scan` : 'Syncing the scan');
       // The reading the setup started once Vercel was connected, if it is still at it (round 6).
-      if (usesVercel) {
-        step(data, 'send', 'now', 'Reading your Vercel team, then sending it with the scan');
-        await untilReadAhead(data);
-      }
+      if (reads) await untilReadAhead(data);
       if (existsSync(join(data, 'reading.json'))) {
         const cli = await findCli(VERCEL, data);
         // What the background run read since; without it, the reading goes as it is.
         if (!('problem' in cli)) await withLater(cli, data).catch(() => undefined);
         vercelSent = await sendReading();
-      } else if (usesVercel) {
+      } else if (reads) {
         // No reading kept: Vercel is read now (ADR 0088). A step it needs first, such as a sign-in or
         // a team, comes back to the session, and `send` runs again after it.
         const then = await readVercel(true);
@@ -470,15 +468,15 @@ async function main(data) {
           ? ` Matched to your Vercel project ${list(filed.vercel.map((/** @type {any} */ each) => shown(each.name)))} by its Git address.`
           : '';
       const sent = vercelSent ? ` ${vercelSent}` : '';
-      step(data, 'send', 'done', `Sent: ${shown(filed.project.name)} is a project in Flashlit`);
+      step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit`);
       if (
-        usesVercel &&
+        reads &&
         filed.vercel.length === 0 &&
         filed.pick.length > 0 &&
         report.repo.remote &&
         !local.noVercelFor(data, report.repo.remote)
       ) {
-        step(data, 'send', 'now', 'Sent. Waiting for your pick of its Vercel project in the chat');
+        step(data, 'send', 'now', `Synced. Which ${VERCEL.name} project is this app? Answer in the chat`);
         return answer(`${project}.${sent} No Vercel project matched this repo by its Git address.`, 'pick', {
           pick: filed.pick.map((/** @type {any} */ each) => ({ externalId: each.externalId, name: plain(each.name) })),
           question: 'Which of these Vercel projects is this app?',
@@ -491,7 +489,7 @@ async function main(data) {
       const choice = rest[0];
       if (!config || !organization || !filed?.remote || !choice)
         return answer('Send the repo to Flashlit first.', 'send');
-      step(data, 'send', 'done', `Sent: ${shown(filed.project.name)} is a project in Flashlit`);
+      step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit`);
       if (choice === 'none') {
         local.rememberNoVercel(data, filed.remote);
         return thenKeys('OK: this app has no Vercel project.');
@@ -524,7 +522,8 @@ async function main(data) {
         const saved = await saveKeys(data, config, base, rest.slice(1), keepView);
         // The tokens' answer is the setup's last step, when one runs.
         if (saved.next === 'done') {
-          step(data, 'tokens', 'done', 'Saved where each token belongs');
+          const matched = matchedLine(data);
+          if (matched) step(data, 'tokens', 'done', matched);
           finishSetup(data);
         }
         return print(saved);

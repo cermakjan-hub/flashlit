@@ -6,24 +6,28 @@
 import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
+import { recipe } from './read.mjs';
+
+/** The provider a line names while it is about one: Vercel, the only one with a recipe today. */
+const PROVIDER = recipe('vercel').name;
 
 /**
  * The steps in the order the person meets them (round 5): each service found that connects through a
- * CLI is asked about on its own, before the one question that sends; `vercel` only when the repo uses
- * Vercel.
+ * CLI is asked about on its own, before the one question that sends; `providers` and `tokens` only
+ * when there is one to connect.
  */
-const STEPS = /** @type {const} */ (['connect', 'scan', 'vercel', 'answer', 'send', 'tokens']);
+const STEPS = /** @type {const} */ (['connect', 'scan', 'providers', 'answer', 'send', 'tokens']);
 /** @typedef {typeof STEPS[number]} StepId */
 /** @typedef {'done' | 'now' | 'next'} StepState */
 
-/** What a step still to come says. */
+/** What a step still to come says, in words that hold for every connector. */
 const TO_COME = /** @type {Record<StepId, string>} */ ({
-  connect: 'Connect this computer to Flashlit',
-  scan: 'Look through this repo here',
-  vercel: 'Connect Vercel through your Vercel CLI, if you want',
-  answer: 'Your yes or no to sending',
-  send: 'Read and send',
-  tokens: 'Where each Vercel token belongs',
+  connect: 'Connect Claude to Flashlit',
+  scan: 'Scan this repo for the services it uses',
+  providers: 'Connect your providers',
+  answer: 'Review and approve what is shared',
+  send: 'Sync your stack to Flashlit',
+  tokens: 'Match API keys to projects',
 });
 /** A finished setup stays in the panel this long, then the panel shows the organization alone. */
 const SHOWN_AFTER_MS = 10 * 60_000;
@@ -34,34 +38,35 @@ const SHOWN_AFTER_MS = 10 * 60_000;
 const KEPT_MS = 30 * 60_000;
 
 /**
- * Sets one step, and marks the steps before it done. Only `start` and `connect` begin a setup; any
- * other step changes one under way and leaves the panel alone otherwise. `url` is the page a window
- * opened at, for the panel to offer when it didn't open.
- * @param {string} data @param {StepId} id @param {StepState} state @param {string} text
- * @param {{ begin?: boolean, rows?: unknown[], vercel?: boolean, url?: string | null }} [extra]
+ * Sets one step. Only `start` and `connect` begin a setup, each a new one; any other step changes one
+ * under way and leaves the panel alone otherwise. One step is under way at a time, and none is done
+ * unless it was: another that wasn't done is forgotten. `without` names the steps this setup won't
+ * have; `url` is the page a window opened at, for the panel to offer when it didn't open.
+ * @param {string} data @param {StepId} id @param {Exclude<StepState, 'next'>} state @param {string} text
+ * @param {{ begin?: boolean, rows?: unknown[], without?: StepId[], url?: string | null }} [extra]
  */
 export function step(data, id, state, text, extra = {}) {
   local.updatePanelFile(data, (file) => {
-    const running = file.setup && !file.setup.finished ? file.setup : null;
+    const running = file.setup && !file.setup.finished && !extra.begin ? file.setup : null;
     if (!running && !extra.begin) return file;
-    /** @type {Record<string, any>} */
-    const steps = { ...(running?.steps ?? {}) };
-    for (const earlier of STEPS.slice(0, STEPS.indexOf(id)))
-      if (steps[earlier]?.state !== 'done') steps[earlier] = { state: 'done', text: steps[earlier]?.text ?? null };
+    const steps = done(running);
     steps[id] = { state, text, ...(extra.rows ? { rows: extra.rows } : {}), ...(extra.url ? { url: extra.url } : {}) };
-    const vercel = extra.vercel ?? running?.vercel ?? true;
-    return { ...file, setup: { at: new Date().toISOString(), vercel, steps } };
+    const without = extra.without ?? running?.without ?? [];
+    return { ...file, setup: { at: new Date().toISOString(), without, steps } };
   });
 }
 
-/** The setup is done: every step checked, shown a little longer. @param {string} data */
+/** The steps of a setup that were done. @param {any} setup @returns {Record<string, any>} */
+const done = (setup) =>
+  Object.fromEntries(
+    Object.entries(setup?.steps ?? {}).filter(([, /** @type {any} */ each]) => each?.state === 'done'),
+  );
+
+/** The setup is done: the steps that were done, shown a little longer. @param {string} data */
 export function finish(data) {
   local.updatePanelFile(data, (file) => {
     if (!file.setup || file.setup.finished) return file;
-    /** @type {Record<string, any>} */
-    const steps = {};
-    for (const id of STEPS) steps[id] = { state: 'done', text: file.setup.steps?.[id]?.text ?? null };
-    return { ...file, setup: { ...file.setup, steps, finished: new Date().toISOString() } };
+    return { ...file, setup: { ...file.setup, steps: done(file.setup), finished: new Date().toISOString() } };
   });
 }
 
@@ -69,7 +74,8 @@ export function finish(data) {
 export const clear = (data) => local.updatePanelFile(data, (file) => ({ ...file, setup: null }));
 
 /**
- * The setup as the panel draws it: each step in order, or null when none runs or it is long done.
+ * The setup as the panel draws it: each step in order, or null when none runs or it is long done. A
+ * step passed over is left out, and so is one this setup won't have.
  * @param {Record<string, any>} file the panel's file
  */
 export function setupView(file, now = Date.now()) {
@@ -77,16 +83,19 @@ export function setupView(file, now = Date.now()) {
   if (!setup) return null;
   const since = now - Date.parse(String(setup.finished ?? setup.at));
   if (since > (setup.finished ? SHOWN_AFTER_MS : KEPT_MS)) return null;
+  const reached = STEPS.findLastIndex((id) => setup.steps?.[id]);
+  const ahead = (/** @type {StepId} */ id) =>
+    !setup.finished && STEPS.indexOf(id) > reached && !setup.without?.includes(id);
   return {
     started: true,
     finished: Boolean(setup.finished),
-    steps: STEPS.filter((id) => id !== 'vercel' || setup.vercel !== false).map((id) => {
+    steps: STEPS.filter((id) => setup.steps?.[id] || ahead(id)).map((id) => {
       const kept = setup.steps?.[id];
       return {
         id,
         state: kept?.state ?? 'next',
         text: String(kept?.text ?? TO_COME[id]),
-        ...(Array.isArray(kept?.rows) ? { rows: kept.rows } : {}),
+        ...(Array.isArray(kept?.rows) && !setup.finished ? { rows: kept.rows } : {}),
         ...(kept?.state === 'now' && typeof kept.url === 'string' ? { url: kept.url } : {}),
       };
     }),
@@ -143,12 +152,8 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
     },
   }));
   const names = rows.map((row) => row.name);
-  step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
-    rows,
-    vercel: connectable,
-  });
   const say = [
-    'I looked through this repo on this computer, and sent nothing.',
+    'I scanned this repo on this computer, and sent nothing.',
     connectable
       ? found
         ? 'Vercel can connect through your Vercel CLI, if you want.'
@@ -157,8 +162,12 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
   ].join('\n');
   // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
   if (!connected) return { say, next: 'connect', services: rows };
+  step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
+    rows,
+    without: connectable ? [] : ['providers', 'tokens'],
+  });
   if (!connectable) return { say, services: rows, ...sendQuestion(data, key) };
-  step(data, 'vercel', 'now', 'Connect Vercel? Waiting for your answer in the chat');
+  step(data, 'providers', 'now', `Connect ${PROVIDER}? Answer in the chat`);
   return {
     say,
     next: 'connect_cli',
@@ -167,8 +176,8 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
     connectable: [
       {
         id: 'vercel',
-        name: 'Vercel',
-        ask: "Connect Vercel through your Vercel CLI? It reads your Vercel team on this computer, and nothing goes before your yes to sending. If the CLI is signed out, Vercel's sign-in opens in your browser first.",
+        name: PROVIDER,
+        ask: `Connect ${PROVIDER} through your ${PROVIDER} CLI? It reads your ${PROVIDER} team on this computer, and nothing is shared before you approve it. If the CLI is signed out, ${PROVIDER}'s sign-in opens in your browser first.`,
       },
     ],
   };
@@ -187,7 +196,7 @@ export function sendQuestion(data, key) {
       Array.isArray(scanned?.rows) ? scanned.rows : []
     );
   const names = rows.map((row) => row.name);
-  step(data, 'answer', 'now', 'Waiting for your yes or no in the chat');
+  step(data, 'answer', 'now', 'Review what is shared, and answer in the chat');
   const sends = [
     "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
     ...(usesVercel
@@ -200,8 +209,8 @@ export function sendQuestion(data, key) {
   return {
     next: 'confirm_send',
     confirm: usesVercel
-      ? `Send Flashlit this repo's scan${which} and your Vercel team?`
-      : `Send Flashlit this repo's scan${which}?`,
+      ? `Share this repo's scan${which} and your Vercel team with Flashlit?`
+      : `Share this repo's scan${which} with Flashlit?`,
     sends,
     preview: [
       '| Service | What it is | Where in the repo | How it joins |',
@@ -211,7 +220,7 @@ export function sendQuestion(data, key) {
           `| ${row.name} | ${row.kind} | ${row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said'} | ${row.joins === 'cli' ? (usesVercel ? 'through your CLI' : 'not connected') : 'a card of its own'} |`,
       ),
       '',
-      '**What goes, on your yes:**',
+      '**What is shared, on your yes:**',
       ...sends.map((line) => `- ${line}`),
     ].join('\n'),
   };
@@ -228,7 +237,8 @@ export function chooseCli(data, key, chosen) {
       ? { ...file, scanned: { ...file.scanned, [key]: { ...file.scanned[key], usesVercel: chosen } } }
       : file,
   );
-  if (!chosen) step(data, 'vercel', 'done', 'Skipped: Vercel is not read');
+  if (chosen) step(data, 'providers', 'now', `Connecting ${PROVIDER} through your ${PROVIDER} CLI`, { without: [] });
+  else step(data, 'providers', 'done', `${PROVIDER} was skipped`, { without: ['tokens'] });
 }
 
 /** How surely a kind of evidence shows a service, surest first. @param {string} signal */

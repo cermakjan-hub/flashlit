@@ -112,7 +112,10 @@ export async function listen(folder, base, nonce) {
         })
         .end(
           organization
-            ? page('This computer is connected to Flashlit.', 'You can close this tab. Claude Code goes on by itself.')
+            ? page(
+                'Claude is connected to Flashlit.',
+                'Every Claude Code session on this computer uses it. You can close this tab.',
+              )
             : page("Connecting didn't finish.", "Flashlit didn't accept it. Start again from Claude Code."),
           () => {
             clearTimeout(stop);

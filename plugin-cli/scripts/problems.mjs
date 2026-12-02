@@ -66,7 +66,7 @@ const PROVIDER_WORDS = {
 
 /** @type {Record<string, (provider: string) => string>} */
 const REFUSAL_WORDS = {
-  invalid_key: () => "This computer isn't connected to Flashlit any more: connect it again, it's one click.",
+  invalid_key: () => "Claude isn't connected to Flashlit any more: connect it again, it's one click.",
   not_member: () => 'Your role in the organization is viewer, so this computer cannot send to it.',
   not_admin: () => 'Only an admin of the organization can connect a new account.',
   signed_out: (provider) => `Your ${provider} CLI here is signed out.`,

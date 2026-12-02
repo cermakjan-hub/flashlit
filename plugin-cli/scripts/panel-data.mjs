@@ -44,7 +44,7 @@ export function filedRepo(file, place) {
 export function panelStatus({ connected, hasCli, last, summary, waiting = false, sentAt = null, now = Date.now() }) {
   const readAt = summary?.readAt ?? null;
   if (!connected)
-    return { state: 'not_connected', action: 'connect', text: "This computer isn't connected to Flashlit", readAt };
+    return { state: 'not_connected', action: 'connect', text: "Claude isn't connected to Flashlit", readAt };
   if (!hasCli) return { state: 'no_cli', action: 'set_up', text: 'No Vercel CLI on this computer', readAt };
   if (last?.signedOut) return { state: 'signed_out', action: 'sign_in', text: 'Your Vercel CLI is signed out', readAt };
   if (last && last.outcome !== 'sent') {
@@ -69,7 +69,7 @@ export function panelStatus({ connected, hasCli, last, summary, waiting = false,
     ? {
         state: 'waiting',
         action: 'refresh',
-        text: 'Vercel read here: it goes to Flashlit on your yes in the chat',
+        text: 'Vercel is read here, and shared with Flashlit once you approve it in the chat',
         readAt,
       }
     : { state: 'not_read', action: 'refresh', text: 'Vercel not read yet', readAt };

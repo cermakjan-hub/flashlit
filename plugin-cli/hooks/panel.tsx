@@ -122,6 +122,8 @@ interface View {
     severity: 'critical' | 'warning' | 'info';
     title: string;
     summary: string;
+    /** What to do first, and the page where; absent from a Flashlit that doesn't say. */
+    step?: { text: string; link: { label: string; url: string } | null } | null;
     due: string | null;
     project: { id: string; name: string } | null;
     url: string;
@@ -220,7 +222,7 @@ interface Chosen {
 const ACTION_LABELS: Record<Action, string> = {
   refresh: 'Read again',
   sign_in: 'Sign in to Vercel',
-  connect: 'Connect this computer',
+  connect: 'Connect Claude to Flashlit',
   set_up: 'Set up the Vercel CLI',
 };
 
@@ -230,7 +232,7 @@ type Errand = 'keys' | 'inbox' | 'autoupdate' | 'update' | 'link' | 'switch' | '
 const BUSY: Record<Action | Errand, string> = {
   refresh: 'Reading Vercel through your Vercel CLI…',
   sign_in: 'Approve the Vercel CLI sign-in in your browser, at Vercel…',
-  connect: 'Connect this computer to Flashlit in your browser…',
+  connect: 'Approve the connection in your browser…',
   set_up: 'Checking the Vercel CLI…',
   link: 'Matching the repo to its Vercel project…',
   keys: 'Saving the keys…',
@@ -238,7 +240,7 @@ const BUSY: Record<Action | Errand, string> = {
   autoupdate: 'Turning on auto-update…',
   update: 'Updating Flashlit. It takes up to a minute…',
   switch:
-    'Flashlit opened in your browser. Check the account it names at the top, or use another one, then click Connect. Until then this computer stays where it is.',
+    'Flashlit opened in your browser. Check the account it names at the top, or use another one, then click Connect. Until then nothing changes.',
   org: 'Renaming the organization…',
 };
 
@@ -266,11 +268,12 @@ const TONES: Record<Tone, { mark: string; color: 'success' | 'warning' | 'error'
   neutral: { mark: '·', color: undefined },
 };
 
-// How urgent a task is, as its box's colour and a word under its title.
+// How urgent a task is, as its box's colour and a word under its title. A warning has none of its own:
+// "Soon" goes with a day it is due by, as without one it reads as a deadline nobody knows.
 type Severity = 'critical' | 'warning' | 'info';
 const SEVERITY: Record<Severity, { color: 'error' | 'warning' | 'subtle'; word: string }> = {
   critical: { color: 'error', word: 'Urgent' },
-  warning: { color: 'warning', word: 'Soon' },
+  warning: { color: 'warning', word: '' },
   info: { color: 'subtle', word: 'When you can' },
 };
 
@@ -885,8 +888,6 @@ export const register: Register = (on) => {
     const panel = data;
     const view = panel.view;
 
-    // While the setup runs, its step stands in for the status: a signed-out CLI or an unread team is
-    // what the setup is about to fix, and each window it opens is said here, model or not (ADR 0088).
     // What the setup's scan found, a row a service: what it is, where the repo shows it, how it joins.
     // And the tokens the setup asks about: each one's proposed Vercel project, and its note or guess.
     const foundRows = (rows: (FoundRow | TokenRow)[]) => (
@@ -949,7 +950,9 @@ export const register: Register = (on) => {
           {setup.started === false ? null : textButton('setup-dismiss', '✕', () => dismissSetup($))}
         </Box>
         {setup.started === false ? (
-          <Text>Claude takes these steps in the chat, and asks before anything is sent.</Text>
+          <Text>
+            Claude walks you through these steps in the chat, and asks before anything about your stack is shared.
+          </Text>
         ) : null}
         {setup.steps.map((item) => (
           <Box key={`setup-${item.id}`} flexDirection="column">
@@ -983,7 +986,7 @@ export const register: Register = (on) => {
         paddingY={space('xs')}
       >
         <Text weight="semibold">This repo isn't scanned yet</Text>
-        <Text>Claude looks through it on this computer, and asks before anything is sent.</Text>
+        <Text>Claude scans it on this computer, and asks before anything is shared.</Text>
         {busy ? null : (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             {textButton('setup-start', 'Scan it in the chat', () => startInChat($), true)}
@@ -1572,9 +1575,20 @@ export const register: Register = (on) => {
     const projectNamed = (id: string | null) => view.projects.find((project) => project.id === id) ?? null;
     const current = place ?? { kind: 'home' };
 
-    /** A task in a box the colour of how urgent it is: its title, a line under it, and what it offers on the right. */
-    const taskBox = (key: string, level: Severity, headline: string, under: string, right: RenderChildren) => {
+    /**
+     * A task in a box the colour of how urgent it is: its title, a line under it, why it is there and
+     * what to do about it, and what it offers on the right.
+     */
+    const taskBox = (
+      key: string,
+      level: Severity,
+      headline: string,
+      under: string,
+      right: RenderChildren,
+      why: RenderChildren = null,
+    ) => {
       const severity = SEVERITY[level];
+      const line = [severity.word, under].filter(Boolean).join(' · ');
       return (
         <Box
           key={key}
@@ -1592,9 +1606,12 @@ export const register: Register = (on) => {
             <Text color={severity.color}>●</Text>
             <Box flexDirection="column" flexShrink={1}>
               <Text weight="medium">{headline}</Text>
-              <Text size="footnote" color={severity.color}>
-                {[severity.word, under].filter(Boolean).join(' · ')}
-              </Text>
+              {line ? (
+                <Text size="footnote" color={severity.color}>
+                  {line}
+                </Text>
+              ) : null}
+              {why}
             </Box>
           </Box>
           <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
@@ -1605,22 +1622,39 @@ export const register: Register = (on) => {
     };
 
     /**
-     * A task from the dashboard's list. On Home its project's name opens the project; on the project's
-     * own page that name would lead nowhere new, so it is left out. Its ↗ opens it on the dashboard,
-     * except on a terminal: one without links writes the whole URL after the ↗, which pushed the task's
-     * own title out of its row. There, "On the dashboard" above the tasks leads to them.
+     * A task from the dashboard's list, with why it is there and its first step (OR7-04). On Home its
+     * project's name opens the project; on the project's own page that name would lead nowhere new, so
+     * it is left out. Its ↗ opens it on the dashboard, and the step's link the page the step is done on,
+     * except on a terminal: one without links writes the whole URL, which pushed the task's own title
+     * out of its row. There, "On the dashboard" above the tasks leads to them.
      */
     const taskRow = (task: View['tasks'][number], showProject: boolean) => {
       const project = showProject ? projectNamed(task.project?.id ?? null) : null;
-      return taskBox(`task-${task.id}`, task.severity, task.title, task.due ? `by ${task.due}` : '', [
+      const links = e.surface !== 'terminal';
+      const due = task.due ? `${task.severity === 'warning' ? 'Soon · ' : ''}by ${task.due}` : '';
+      const offers = [
         project
           ? named(`task-${task.id}`, () => go($, { kind: 'project', id: project.id }), project.name, {
               color: project.color,
               quiet: true,
             })
           : null,
-        e.surface === 'terminal' ? null : <Link key="open" href={task.url} label="↗" />,
-      ]);
+        links ? <Link key="open" href={task.url} label="↗" /> : null,
+      ];
+      const why = [
+        <Text key="summary" size="footnote">
+          {task.summary}
+        </Text>,
+        task.step ? (
+          <Text key="step" size="footnote">
+            {`What to do: ${task.step.text}`}
+          </Text>
+        ) : null,
+        links && task.step?.link ? (
+          <Link key="step-link" href={task.step.link.url} label={`${task.step.link.label} ↗`} />
+        ) : null,
+      ];
+      return taskBox(`task-${task.id}`, task.severity, task.title, due, offers, why);
     };
 
     /** A service waiting for an OK in its project, as a task of its own, answered here. */
@@ -1644,7 +1678,7 @@ export const register: Register = (on) => {
       );
 
     // Home: every project and every service in two lines each, a name and then what it is linked to,
-    // each name opening what it names; what needs attention sits between them, one task to a line.
+    // each name opening what it names; what needs attention sits between them, a task to a box.
     if (current.kind === 'home') {
       // A project's waiting services are answered in the project; those for a project not made yet stay here.
       const tasks = view.tasks.filter((task) => task.kind !== APPROVALS || task.project === null);

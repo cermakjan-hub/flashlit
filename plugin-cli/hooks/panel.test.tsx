@@ -126,6 +126,10 @@ const VIEW = {
       severity: 'warning',
       title: 'Web deploy expires in 26 days',
       summary: 'Make a new token at Vercel before it expires.',
+      step: {
+        text: 'Create a new key at Vercel for Acme.',
+        link: { label: 'Open keys at Vercel', url: 'https://vercel.example/tokens' },
+      },
       due: '21 Dec',
       project: { id: WEB, name: 'web' },
       url: 'https://flashlit.example/?task=key-expiring%3Ak1',
@@ -313,6 +317,57 @@ test("shows a project's own tasks on its page, without a link back to itself", a
   await ui.press({ key: 'nav-home' });
   await ui.press({ key: `project-${SHOP}` });
   expect(await ui.find({ type: 'Text', text: 'Web deploy expires in 26 days' })).toBeUndefined();
+  await ui.unmount();
+});
+
+test('says why each task is there and what to do, with a step from an older Flashlit left out', async ($, on) => {
+  engine(on, []);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: 'Make a new token at Vercel before it expires.' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'What to do: Create a new key at Vercel for Acme.' })).toBeDefined();
+  const link = await ui.find({ type: 'Link', text: 'Open keys at Vercel ↗' });
+  expect(link?.props.href).toBe('https://vercel.example/tokens');
+  // The one without a step still says why it is there, and nothing to do is made up.
+  expect(await ui.find({ type: 'Text', text: /^Recorded by Claude Code for a project/ })).toBeDefined();
+  expect(await ui.findAll({ type: 'Text', text: /^What to do:/ })).toHaveLength(1);
+  await ui.unmount();
+
+  // A terminal without links would write the whole address into the box.
+  const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' });
+  await terminal.press({ key: 'nav-home' });
+  expect(await terminal.find({ type: 'Text', text: /^What to do:/ })).toBeDefined();
+  expect(await terminal.find({ type: 'Link', text: /Open keys at Vercel/ })).toBeUndefined();
+  await terminal.unmount();
+});
+
+test('says what to do without a link when the step has none, and "Urgent" with the day', async ($, on) => {
+  const urgent = VIEW.tasks
+    .slice(0, 1)
+    .map((task) => ({ ...task, severity: 'critical', step: { text: 'Look at it on the dashboard.', link: null } }));
+  engine(on, [], { ...PANEL, view: { ...VIEW, tasks: urgent } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: 'Urgent · by 21 Dec' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'What to do: Look at it on the dashboard.' })).toBeDefined();
+  expect((await ui.findAll({ type: 'Link', text: /^↗$/ })).map((link) => link.props.href)).toEqual(
+    urgent.map((task) => task.url),
+  );
+  expect(await ui.find({ type: 'Link', text: /Open keys at Vercel/ })).toBeUndefined();
+  await ui.unmount();
+});
+
+test('says "Soon" only with the day a task is due by', async ($, on) => {
+  const undated = { ...VIEW, tasks: VIEW.tasks.map((task) => ({ ...task, due: null })) };
+  engine(on, [], { ...PANEL, view: undated });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: 'Web deploy expires in 26 days' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^Soon/ })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: 'When you can' })).toBeDefined();
   await ui.unmount();
 });
 
@@ -806,7 +861,7 @@ test('says it is a local build, and that a local build connects on its own', asy
     status: {
       state: 'not_connected',
       action: 'connect',
-      text: "This computer isn't connected to Flashlit",
+      text: "Claude isn't connected to Flashlit",
       readAt: null,
     },
     organization: null,
@@ -818,7 +873,7 @@ test('says it is a local build, and that a local build connects on its own', asy
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect((await ui.find({ type: 'Text', text: /^Local build · / }))?.text).toMatch(/^Local build · \S+ · 0\.4\.0$/);
   expect(await ui.find({ type: 'Text', text: /keeps a connection of its own/ })).toBeDefined();
-  expect(await ui.find({ type: 'Button', key: 'action', text: 'Connect this computer' })).toBeDefined();
+  expect(await ui.find({ type: 'Button', key: 'action', text: 'Connect Claude to Flashlit' })).toBeDefined();
   await ui.unmount();
 });
 
@@ -854,9 +909,9 @@ test('shows the setup as checked steps, with what the scan found, in place of a 
             { name: 'Resend', kind: 'email', file: '“src/mail.ts”', line: 12, joins: 'card' },
           ],
         },
-        { id: 'answer', state: 'done', text: 'You said yes' },
-        { id: 'vercel', state: 'now', text: "Vercel is open in your browser: approve the Vercel CLI's sign-in there" },
-        { id: 'send', state: 'next', text: 'Read and send' },
+        { id: 'providers', state: 'now', text: "Approve the Vercel CLI's sign-in in your browser" },
+        { id: 'answer', state: 'next', text: 'Review and approve what is shared' },
+        { id: 'send', state: 'next', text: 'Sync your stack to Flashlit' },
       ],
     },
   });
@@ -864,8 +919,9 @@ test('shows the setup as checked steps, with what the scan found, in place of a 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect(await ui.find({ type: 'Text', text: 'Setting up Flashlit' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: '✓ Connected to “Studio”' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: /^→ Vercel is open in your browser/ })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: '○ Read and send' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: "→ Approve the Vercel CLI's sign-in in your browser" })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Review and approve what is shared' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Sync your stack to Flashlit' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'src/mail.ts:12' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: '· connects through its CLI' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'Your Vercel CLI is signed out' })).toBeUndefined();
@@ -883,7 +939,7 @@ test("shows the tokens the setup asks about, each with its proposed project and 
         {
           id: 'tokens',
           state: 'now',
-          text: 'Waiting for your answer about the tokens in the chat',
+          text: 'Check the proposed projects in the chat',
           rows: [
             {
               line: 1,
@@ -984,7 +1040,7 @@ test('shows the steps to come before the computer is connected, with the way int
     status: {
       state: 'not_connected',
       action: 'connect',
-      text: "This computer isn't connected to Flashlit",
+      text: "Claude isn't connected to Flashlit",
       readAt: null,
     },
     organization: null,
@@ -994,8 +1050,8 @@ test('shows the steps to come before the computer is connected, with the way int
       started: false,
       finished: false,
       steps: [
-        { id: 'connect', state: 'next', text: 'Connect this computer to Flashlit' },
-        { id: 'scan', state: 'next', text: 'Look through this repo here' },
+        { id: 'connect', state: 'next', text: 'Connect Claude to Flashlit' },
+        { id: 'scan', state: 'next', text: 'Scan this repo for the services it uses' },
       ],
     },
   });
@@ -1008,7 +1064,11 @@ test('shows the steps to come before the computer is connected, with the way int
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect(await ui.find({ type: 'Text', text: 'Set up Flashlit' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: '○ Connect this computer to Flashlit' })).toBeDefined();
+  expect(
+    await ui.find({ type: 'Text', text: /^Claude walks you through these steps in the chat, and asks before/ }),
+  ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Connect Claude to Flashlit' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Scan this repo for the services it uses' })).toBeDefined();
   expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
   expect(await ui.find({ type: 'Button', key: 'setup-dismiss' })).toBeUndefined();
   await ui.press({ key: 'setup-start' });
@@ -1026,9 +1086,9 @@ test('shows only the checklist while a setup runs, with the page a step opened',
       steps: [
         { id: 'connect', state: 'done', text: 'Connected to “Kancl”' },
         {
-          id: 'vercel',
+          id: 'providers',
           state: 'now',
-          text: "Vercel is open in your browser: approve the Vercel CLI's sign-in there",
+          text: "Approve the Vercel CLI's sign-in in your browser",
           url: 'https://vercel.com/oauth/device?user_code=ABCD-EFGH',
         },
       ],
@@ -1089,7 +1149,7 @@ test('tells of a newer version among the tasks, updates through the script, and 
   expect(await ui.find({ type: 'Text', text: 'Flashlit 0.5.0 is out' })).toBeUndefined();
   await ui.press({ key: 'nav-home' });
   expect(await ui.find({ type: 'Text', text: 'Flashlit 0.5.0 is out' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: 'Soon · You have 0.4.0' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'You have 0.4.0' })).toBeDefined();
   expect((await ui.find({ type: 'Button', key: 'plugin-update' }))?.props.variant).toBe('primary');
   expect(await ui.find({ type: 'Text', text: 'Turn on auto-update' })).toBeDefined();
   await ui.press({ key: 'auto-update-on' });
@@ -1168,7 +1228,7 @@ test('cancels a connection the browser waits for, and offers Switch account agai
     if (argv[3] === '--panel') return Promise.resolve({ say: 'Opened.', next: 'connect_wait' });
     if (argv[3] === 'wait') return cancelled.then(() => ({ say: 'Connecting was cancelled.', next: 'done' }));
     release();
-    return Promise.resolve({ say: 'Cancelled. This computer stays connected to “Kancl”.', next: 'done' });
+    return Promise.resolve({ say: 'Cancelled. Claude stays connected to “Kancl”.', next: 'done' });
   });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
