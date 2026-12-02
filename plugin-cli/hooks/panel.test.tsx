@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing';
 import type { TestBody } from 'claude-code/testing';
 
+import { register } from './panel';
+
 // The panel as `fl.mjs panel` describes an organization with two projects: the repo's, on Vercel and
 // Supabase, and another on Supabase, with a service waiting for an OK and a task.
 const NOW = new Date().toISOString();
@@ -240,12 +242,27 @@ function engine(
   stateChangedAt?: () => number,
   /** A test's own answer to a step of the script, or undefined for the usual one. */
   answers?: (argv: readonly string[]) => Promise<object> | undefined,
+  /**
+   * What the panel's store already keeps, the panes it opened, whether the session is in a repo, and
+   * whether the host `fails` to say which, and what was closed.
+   */
+  pane: { kept?: Record<string, unknown>; opened?: string[]; inRepo?: boolean; fails?: boolean } = {},
 ) {
   on('command.register', () => ({ value: { command: 'flashlit' } }));
-  on('ui.open', () => ({ value: { isPlaced: true } }));
+  on('ui.open', (_, e) => {
+    pane.opened?.push(e.id);
+    return { value: { isPlaced: true } };
+  });
   on('ui.status', () => ({ value: undefined }));
-  on('store.get', () => ({ value: undefined }));
+  const refuse = (key: string) => {
+    if (pane.fails && key.startsWith('closed:')) throw new Error('The store is gone.');
+  };
+  on('store.get', (_, e) => {
+    refuse(e.key);
+    return { value: pane.kept?.[e.key] };
+  });
   on('store.set', (_, e) => {
+    refuse(e.key);
     stored.push([e.key, e.value]);
     return { value: undefined };
   });
@@ -257,6 +274,13 @@ function engine(
   on('process.hookEnv', () => ({ value: env }));
   on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: stateChangedAt?.() ?? 0, isLink: false } }));
   on('session.cwd', () => ({ value: '/code/web/.claude/worktrees/x' }));
+  // A worktree's repo is its main checkout.
+  on('session.repo', () => {
+    if (pane.fails) throw new Error('No repo here.');
+    return {
+      value: pane.inRepo === false ? null : { root: '/code/Web', remote: null, internal: false, name: null },
+    };
+  });
   on('session.start', (_, e) => ({ cwd: e.cwd }));
   // A shell command the chat runs answers with nothing.
   on('tool.call', () => ({ result: {} }));
@@ -929,6 +953,29 @@ test('shows the setup as checked steps, with what the scan found, in place of a 
   await ui.unmount();
 });
 
+test('shows a step that failed, with what happened, and can be closed', async ($, on) => {
+  const runs: string[][] = [];
+  const text = "The sync stopped. Flashlit didn't answer. Ask Claude to try again.";
+  engine(on, runs, {
+    ...PANEL,
+    setup: {
+      started: true,
+      finished: false,
+      steps: [
+        { id: 'answer', state: 'done', text: 'You approved what is shared' },
+        { id: 'send', state: 'failed', text },
+      ],
+    },
+  });
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    expect(await ui.find({ type: 'Text', text: `✕ ${text}` })).toBeDefined();
+    expect(await ui.find({ type: 'Button', key: 'setup-dismiss' })).toBeDefined();
+    await ui.unmount();
+  }
+});
+
 // Round 4: the guessed notes were shown nowhere before the person's answer.
 test("shows the tokens the setup asks about, each with its proposed project and Claude's guessed note", async ($, on) => {
   engine(on, [], {
@@ -1361,4 +1408,106 @@ test('says which Node.js this computer has when it is too old', async ($, on) =>
     await ui.find({ type: 'Text', text: /needs Node\.js 22 or newer, and this computer has v20\.11\.0/ }),
   ).toBeDefined();
   await ui.unmount();
+});
+
+/** `/flashlit`, as the person sends it. */
+const FLASHLIT = {
+  command: 'flashlit',
+  args: '',
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: false, columns: 80 },
+} as const;
+
+/** The panes a session's start opens, where the panel's store keeps `kept`. */
+async function opensAtStart(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+  pane: { kept: Record<string, unknown>; inRepo?: boolean },
+  stored: unknown[][] = [],
+) {
+  const opened: string[] = [];
+  const clock = engine(on, [], PANEL, stored, undefined, undefined, undefined, { ...pane, opened });
+  await started($);
+  await clock.settle();
+  return opened;
+}
+
+test('opens by itself, also in a repo when another one is closed', async ($, on) => {
+  const opened = await opensAtStart($, on, { kept: { 'closed:/code/api': true } });
+  expect(opened).toEqual(['flashlit']);
+});
+
+test('stays closed in the repo it was closed in, its worktrees too, until /flashlit', async ($, on) => {
+  const stored: unknown[][] = [];
+  const opened = await opensAtStart($, on, { kept: { 'closed:/code/web': true } }, stored);
+  expect(opened).toEqual([]);
+  expect(stored).toEqual([]);
+  await $.command.run(FLASHLIT);
+  expect(opened).toEqual(['flashlit']);
+  expect(stored).toEqual([['closed:/code/web', false]]);
+});
+
+test('opens by itself again in the repo /flashlit opened it in', async ($, on) => {
+  const opened = await opensAtStart($, on, { kept: { 'closed:/code/web': false } });
+  expect(opened).toEqual(['flashlit']);
+});
+
+test('opens, with the rest of the panel, where Claude Code cannot say whether it was closed', async ($, on) => {
+  const opened: string[] = [];
+  const runs: string[][] = [];
+  const clock = engine(on, runs, PANEL, [], undefined, undefined, undefined, { opened, fails: true });
+  await started($);
+  await clock.settle();
+  expect(opened).toEqual(['flashlit']);
+  expect(runs.some((argv) => argv[2] === 'panel')).toBe(true);
+  // And /flashlit opens it, though it can't be kept.
+  await $.command.run(FLASHLIT);
+  expect(opened).toEqual(['flashlit', 'flashlit']);
+});
+
+// The kit has no way to close a pane, so the hook is called as the panel registers it. That Claude Code
+// raises it on the ✕ was tried in a real one (build log OR7-08).
+/** What the panel does on its ✕, in a host whose `$` has these, and what it answers. */
+async function closes(host: object) {
+  type Hook = ($: object, e: object, next: (e: object) => string) => Promise<string>;
+  const found: { matcher: unknown; hook: Hook; failed?: Hook }[] = [];
+  const on = (event: string, ...rest: unknown[]) => {
+    const entry = { matcher: rest[0], hook: rest.at(-1) as Hook, failed: undefined as Hook | undefined };
+    if (event === 'ui.close') found.push(entry);
+    return { catch: (failed: Hook) => void (entry.failed = failed) };
+  };
+  register(on as never, {} as never);
+  expect(found.map((each) => each.matcher)).toEqual([{ id: 'flashlit', origin: { kind: 'person' } }]);
+  const toasts: string[] = [];
+  const $ = { ui: { toast: (text: string) => void toasts.push(text) }, ...host };
+  // Claude Code closes the pane only once the hook passes the close on.
+  const answer = await found[0]?.hook($, { id: 'flashlit' }, () => 'closed');
+  return { answer, toasts, failed: await found[0]?.failed?.($, { id: 'flashlit' }, () => 'closed') };
+}
+
+test('keeps its ✕ by the repo, says how to open it, and lets it close', async () => {
+  const stored: unknown[][] = [];
+  const store = { set: async (key: string, value: unknown) => void stored.push([key, value]) };
+  const session = { repo: async () => ({ root: 'C:\\code\\Web' }), cwd: async () => 'C:\\code\\Web\\sub' };
+  const closed = await closes({ store, session });
+  expect(closed).toEqual({ answer: 'closed', toasts: ['/flashlit opens it again.'], failed: 'closed' });
+  expect(stored).toEqual([['closed:c:\\code\\web', true]]);
+});
+
+test('closes all the same in a Claude Code that keeps nothing, or names no repo', async () => {
+  const gone = async () => {
+    throw new Error('The store is gone.');
+  };
+  const session = { cwd: async () => '/code/loose' };
+  expect((await closes({ store: { set: gone }, session })).answer).toBe('closed');
+  // One without `session.repo` keeps it by the session's folder.
+  const stored: unknown[][] = [];
+  const store = { set: async (key: string, value: unknown) => void stored.push([key, value]) };
+  expect((await closes({ store, session })).answer).toBe('closed');
+  expect(stored).toEqual([['closed:/code/loose', true]]);
+});
+
+test("outside a repo stays closed by the session's folder", async ($, on) => {
+  const kept = { 'closed:/code/web/.claude/worktrees/x': true };
+  expect(await opensAtStart($, on, { kept, inRepo: false })).toEqual([]);
 });

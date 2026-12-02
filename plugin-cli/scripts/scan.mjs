@@ -1,21 +1,19 @@
 // @ts-check
 // Reads the repo on this computer for what it names: its packages (package.json, requirements.txt,
 // pyproject.toml, Pipfile), the env var names its code and `.env.example` use, its Docker images,
-// the hosts its code calls, its config files, linked project IDs, and its Git remote and commit.
-// It never opens a `.env` file, a key, a certificate or a credentials file, and never keeps a value:
-// only names, paths and line numbers. It changes nothing and sends nothing.
+// the addresses its code calls, its config files, linked project IDs, and its Git remote and commit.
+// A test, an example or a comment only mentions a service, so it is left out (ADR 0093). It never
+// opens a `.env` file, a key, a certificate or a credentials file, and never keeps a value: only
+// names, paths and line numbers. It changes nothing and sends nothing.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const CATALOG = /** @type {any[]} */ (JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8')));
+/** @type {any[]} */
+export const CATALOG = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
 const MAX_FILES = 20_000;
 const MAX_BYTES = 1_000_000;
 const SKIP = new Set([
-  'fixtures',
-  '__fixtures__',
-  '__mocks__',
-  'testdata',
   'node_modules',
   '.git',
   '.hg',
@@ -40,20 +38,39 @@ const SKIP = new Set([
   'tmp',
 ]);
 const SKIP_UNDER = new Set(['.vercel/output', '.claude/worktrees']);
+// Files and folders of tests, their data and examples.
+const TESTS = [
+  /^__(?:fixtures|mocks|snapshots|tests)__$/,
+  /^(?:conftest|test_.*)\.py$/,
+  /^(?:cypress|jest|playwright|vitest)\./,
+  /[._](?:cy|e2e|fixtures?|mocks?|spec|stories|tests?)\.[a-z]+$/,
+];
+const PLAIN_TEST = /^(?:cypress|e2e|examples?|fixtures?|mocks?|testdata|tests?)(?:\.[a-z]+)?$/i;
+// A plain name is also the address of a page or a route, below the folders frameworks keep those in: a
+// file such as pages/test.tsx or routes/test.js, or a folder that holds one, such as app/test/page.tsx.
+const PAGES = /(?:^|\/)(?:app|pages|routes)\//;
+const PAGE_FILES = [
+  /(?:^|\/)(?:app|pages|routes)\/.*\.(?:jsx|tsx|vue|svelte|astro)$/,
+  /(?:^|\/)pages\/.*\.js$/,
+  /(?:^|\/)pages\/api\/.*\.ts$/,
+  /(?:^|\/)routes\/.*\.(?:js|ts|py)$/,
+];
+const PAGES_IN_FOLDER = [
+  /\/(?:page|route)\.[jt]sx?$/,
+  /\/\+(?:page|server)[^/]*$/,
+  /\/(?:index|\[[^/]+\]|\$\w+)\.(?:jsx|tsx|vue|svelte|astro)$/,
+  /(?:^|\/)pages\/api\/.*\.[jt]s$/,
+];
 const PRIVATE_FOLDERS = new Set(['secrets', '.ssh', '.aws', '.gnupg']);
 const PRIVATE_NAMES = new Set(['.npmrc', '.pypirc', '.netrc', '.git-credentials', 'credentials.json']);
 const TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
 const SOURCE = /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts|vue|svelte|astro|py)$/;
-const NAME = '[A-Za-z_][A-Za-z0-9_]*';
 const ENV_REFERENCES = [
-  `process\\.env\\.(${NAME})`,
-  `process\\.env\\[\\s*['"\`](${NAME})['"\`]\\s*\\]`,
-  `import\\.meta\\.env\\.(${NAME})`,
-  `os\\.environ\\[\\s*['"](${NAME})['"]\\s*\\]`,
-  `os\\.environ\\.get\\(\\s*['"](${NAME})['"]`,
-  `os\\.getenv\\(\\s*['"](${NAME})['"]`,
-  `Deno\\.env\\.get\\(\\s*['"](${NAME})['"]`,
-].map((pattern) => new RegExp(pattern, 'g'));
+  // process.env.NAME, import.meta.env.NAME, and env.NAME, as Workers and typed settings read it
+  /\benv\??\.([A-Z]\w*)/g,
+  // process.env['NAME'], os.environ['NAME'], os.environ.get('NAME'), os.getenv('NAME'), Deno.env.get('NAME')
+  /\b(?:env(?:iron)?(?:\[|\.get\()|getenv\()\s*['"`]([A-Z]\w*)['"`]/g,
+];
 
 /** Whether a path is one the scan never lists or opens: env files, keys, credentials, private folders. @param {string} path */
 export function isPrivate(path) {
@@ -69,7 +86,41 @@ export function isPrivate(path) {
   return /\.(?:pem|key|p12|pfx|keystore|jks)$/.test(name);
 }
 
-/** The repo's files, relative and sorted, and how many private ones were left alone. @param {string} root */
+/** A folder's entries by name, or none when it can't be read. @param {string} path */
+function entriesOf(path) {
+  try {
+    return readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+const oneMatches = (/** @type {RegExp[]} */ patterns, /** @type {string} */ text) =>
+  patterns.some((pattern) => pattern.test(text));
+
+/**
+ * Whether a folder holds a page or a route, in itself or below, tests aside.
+ * @param {string} root @param {string} folder @returns {boolean}
+ */
+function holdsPage(root, folder) {
+  return entriesOf(join(root, folder)).some((entry) => {
+    const path = `${folder}/${entry.name}`;
+    if (PLAIN_TEST.test(entry.name) || oneMatches(TESTS, entry.name)) return false;
+    if (entry.isFile()) return oneMatches(PAGES_IN_FOLDER, path);
+    const left = SKIP.has(entry.name) || PRIVATE_FOLDERS.has(entry.name.toLowerCase());
+    return entry.isDirectory() && !left && holdsPage(root, path);
+  });
+}
+
+/** Whether a path is a test's, its data's or an example's. @param {string} root @param {string} path @param {boolean} folder */
+function isTest(root, path, folder) {
+  const name = baseName(path);
+  if (oneMatches(TESTS, name)) return true;
+  if (!PLAIN_TEST.test(name)) return false;
+  return folder ? !PAGES.test(path) || !holdsPage(root, path) : !oneMatches(PAGE_FILES, path);
+}
+
+/** The app's own files, relative and sorted, and how many private ones were left alone. @param {string} root */
 export function walk(root) {
   /** @type {string[]} */
   const files = [];
@@ -77,12 +128,7 @@ export function walk(root) {
   const pending = [''];
   while (pending.length > 0 && files.length < MAX_FILES) {
     const folder = /** @type {string} */ (pending.pop());
-    let entries;
-    try {
-      entries = readdirSync(join(root, folder), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    } catch {
-      continue;
-    }
+    const entries = entriesOf(join(root, folder));
     // A worktree or submodule inside the repo is a repo of its own.
     if (folder !== '' && entries.some((entry) => entry.name === '.git' && entry.isFile())) continue;
     const parent = folder.split('/').at(-1) ?? '';
@@ -92,13 +138,14 @@ export function walk(root) {
         if (PRIVATE_FOLDERS.has(entry.name.toLowerCase())) skipped += 1;
         else if (
           !SKIP.has(entry.name) &&
+          !isTest(root, path, true) &&
           !SKIP_UNDER.has(`${parent}/${entry.name}`) &&
           !/^CLAUDE-SECURITY-\d{8}-\d{6}$/.test(entry.name)
         )
           pending.push(path);
       } else if (entry.isFile()) {
         if (isPrivate(path)) skipped += 1;
-        else if (files.length < MAX_FILES) files.push(path);
+        else if (files.length < MAX_FILES && !isTest(root, path, false)) files.push(path);
       }
     }
   }
@@ -108,7 +155,7 @@ export function walk(root) {
 /** @param {string} path @param {string} file */
 export const isFileAt = (path, file) => path === file || path.endsWith(`/${file}`);
 const baseName = (/** @type {string} */ path) => path.split('/').at(-1) ?? path;
-const pypi = (/** @type {string} */ name) => name.toLowerCase().replace(/[-_.]+/g, '-');
+export const pypi = (/** @type {string} */ name) => name.toLowerCase().replace(/[-_.]+/g, '-');
 const lineOf = (/** @type {string} */ text, /** @type {string} */ needle) => {
   const at = text.indexOf(needle);
   return at === -1 ? null : text.slice(0, at).split('\n').length;
@@ -119,7 +166,11 @@ const isCompose = (/** @type {string} */ name) => /^(?:docker-)?compose\.ya?ml$/
 const LINKED_FILES = CATALOG.flatMap((rule) =>
   (rule.linkedIds ?? []).map((/** @type {any} */ source) => String(source.file)),
 );
-const HOSTS = [...new Set(CATALOG.flatMap((rule) => rule.hosts ?? []))];
+// An address the code calls has a path after its host. The host alone, as in a list of hosts, is a mention.
+// Only a ping address counts alone: code that names it pings it.
+const HOSTS = CATALOG.flatMap((rule) => rule.hosts ?? []).map((host) => host.replaceAll('.', '\\.'));
+const CALLED = new RegExp(`//(${HOSTS.join('|')})(?:/[\\w$'"\`{]|(?<=hc-ping\\.com)(?![.-]?\\w))`, 'g');
+const COMMENT = /^\s*(?:\/\/|\/?\*|\{\/\*|<!--|#\s)/;
 const CONFIG_FILES = CATALOG.flatMap((rule) => rule.configFiles ?? []);
 
 /** The packages a manifest names, with their lines. @param {string} name @param {string} text */
@@ -142,8 +193,8 @@ function packagesIn(name, text) {
   } else if (name === 'requirements.txt') {
     lines.forEach((line, index) => {
       const trimmed = line.trim();
-      const match = /^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(trimmed);
-      if (trimmed && !trimmed.startsWith('#') && !trimmed.startsWith('-') && match?.[1])
+      const match = /^([A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(trimmed);
+      if (!trimmed.startsWith('#') && !trimmed.startsWith('-') && match?.[1])
         found.push({ ecosystem: 'pypi', name: pypi(match[1]), line: index + 1 });
     });
   } else {
@@ -177,7 +228,7 @@ function packagesIn(name, text) {
       if (!inArray) return;
       const part = start ? (start[2] ?? '') : trimmed;
       for (const match of part.matchAll(/["']([A-Za-z][A-Za-z0-9_.-]*)/g)) if (match[1]) add(match[1]);
-      if ((start ? part : trimmed).includes(']') || (!start && trimmed.startsWith(']'))) inArray = false;
+      if (part.includes(']')) inArray = false;
     });
   }
   return found;
@@ -293,10 +344,10 @@ export function scanRepo(root) {
     const lines = text.split(/\r?\n/);
     lines.forEach((line, index) => {
       if (template) {
-        const match = new RegExp(`^\\s*(?:export\\s+)?(${NAME})\\s*=`).exec(line);
+        const match = /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=/.exec(line);
         if (match?.[1]) references.push({ name: match[1], path, line: index + 1 });
       }
-      if (source) {
+      if (source && !COMMENT.test(line)) {
         const seen = new Set();
         for (const pattern of ENV_REFERENCES) {
           for (const match of line.matchAll(pattern)) {
@@ -306,8 +357,8 @@ export function scanRepo(root) {
             }
           }
         }
-        for (const host of HOSTS)
-          if (line.includes(host)) signals.push({ signal: 'host_reference', path, line: index + 1, detail: host });
+        for (const match of line.matchAll(CALLED))
+          if (match[1]) signals.push({ signal: 'host_reference', path, line: index + 1, detail: match[1] });
       }
       const image = isDockerfile(name)
         ? /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line)?.[1]
@@ -359,5 +410,3 @@ export function scanRepo(root) {
     folder: baseName(resolve(root).replaceAll('\\', '/')),
   };
 }
-
-export { CATALOG };

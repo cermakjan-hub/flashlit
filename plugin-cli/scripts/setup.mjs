@@ -18,7 +18,7 @@ const PROVIDER = recipe('vercel').name;
  */
 const STEPS = /** @type {const} */ (['connect', 'scan', 'providers', 'answer', 'send', 'tokens']);
 /** @typedef {typeof STEPS[number]} StepId */
-/** @typedef {'done' | 'now' | 'next'} StepState */
+/** @typedef {'done' | 'now' | 'failed' | 'next'} StepState */
 
 /** What a step still to come says, in words that hold for every connector. */
 const TO_COME = /** @type {Record<StepId, string>} */ ({
@@ -240,6 +240,21 @@ export function chooseCli(data, key, chosen) {
   if (chosen) step(data, 'providers', 'now', `Connecting ${PROVIDER} through your ${PROVIDER} CLI`, { without: [] });
   else step(data, 'providers', 'done', `${PROVIDER} was skipped`, { without: ['tokens'] });
 }
+
+/**
+ * Keeps the Vercel team a question in this repo names. Its yes sends that team's reading and no other:
+ * one reading waits on the computer, and another repo may have put its own team's in its place.
+ * `setup` is the setup's own question, and `read` the one `read` asks.
+ * @param {string} data @param {string} key @param {'setup' | 'read'} question @param {string | null} team
+ */
+export const askAbout = (data, key, question, team) =>
+  local.updatePanelFile(data, (file) => ({
+    ...file,
+    asked: { ...file.asked, [key]: { ...file.asked[key], [question]: team } },
+  }));
+
+/** That team's ID, or null when the question named none. @param {string} data @param {string} key @param {'setup' | 'read'} question @returns {string | null} */
+export const askedAbout = (data, key, question) => local.panelFile(data).asked[key]?.[question] ?? null;
 
 /** How surely a kind of evidence shows a service, surest first. @param {string} signal */
 const strength = (signal) => {

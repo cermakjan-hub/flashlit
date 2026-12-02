@@ -82,10 +82,12 @@ const REFUSAL_WORDS = {
   read_in_future: () => "This computer's clock is ahead, so Flashlit refused a reading dated later than now.",
 };
 
-/** @type {Record<string, () => string>} What this computer finds itself, before Flashlit answers. */
+/** @type {Record<string, (provider: string) => string>} What this computer finds itself, before Flashlit answers. */
 const COMPUTER_WORDS = {
   unreachable: () => "Flashlit couldn't be reached from this computer.",
   server_error: () => "Flashlit didn't answer.",
+  other_team: (provider) =>
+    `Your ${provider} CLI reads another team than the one you share with Flashlit, so nothing was sent.`,
 };
 
 const WORDS = { provider: PROVIDER_WORDS, server: REFUSAL_WORDS, computer: COMPUTER_WORDS };
@@ -93,6 +95,7 @@ const WORDS = { provider: PROVIDER_WORDS, server: REFUSAL_WORDS, computer: COMPU
 /** Problems this computer finds itself. */
 export const UNREACHABLE = /** @type {Problem} */ ({ class: 'offline', reason: 'unreachable', domain: 'computer' });
 const SERVER_ERROR = /** @type {Problem} */ ({ class: 'offline', reason: 'server_error', domain: 'computer' });
+export const OTHER_TEAM = /** @type {Problem} */ ({ class: 'access', reason: 'other_team', domain: 'computer' });
 
 /** What happens next, by class, said after a reading's problem. */
 const NEXT = /** @type {Record<ProblemClass, string>} */ ({

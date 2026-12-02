@@ -34,14 +34,14 @@ async function vercelHere(data) {
 }
 
 /**
- * The CLI's next step for this repo, or `send` once Vercel can be read, with the team's name. Vercel
+ * The CLI's next step for this repo, or `send` once Vercel can be read, with the team's name and ID. Vercel
  * counts only when the scan found it in the repo, or the person said the app runs on it, and they
  * chose to connect it.
  * @param {{ data: string, config: import('./local.mjs').Config | null, key: string, connected: string }} at
  *   `connected`: what the answer says once nothing is left to do, as "Connected to “Kancl”."
  */
 export async function cliStep({ data, config, key, connected }) {
-  if (!local.panelFile(data).scanned[key]?.usesVercel) return { say: connected, next: 'send', team: null };
+  if (!local.panelFile(data).scanned[key]?.usesVercel) return { say: connected, next: 'send', team: null, id: null };
   const here = await vercelHere(data);
   if (here.state === 'not_set_up') return { say: here.problem ?? '', next: 'install_cli', install: VERCEL.install };
   if (here.state === 'signed_out') return { say: 'Your Vercel CLI here is signed out.', next: 'login' };
@@ -51,7 +51,7 @@ export async function cliStep({ data, config, key, connected }) {
     return { say: 'Your Vercel CLI sees several teams.', next: 'team', teams: plainTeams(seen) };
   }
   const team = seen.find((each) => each.id === chosen[0]) ?? (chosen.length === 0 ? seen[0] : undefined);
-  return { say: connected, next: 'send', team: team ? shown(team.name) : null };
+  return { say: connected, next: 'send', team: team ? shown(team.name) : null, id: team?.id ?? null };
 }
 
 /** Whether the Vercel CLI here is ready, or how to install it. @param {string} data */

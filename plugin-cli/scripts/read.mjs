@@ -121,6 +121,12 @@ const answersOf = (step, answers) =>
       : answer.args[0] === step.command[0],
   );
 
+/** How many Vercel projects a reading holds. @param {{ answers: { args: string[], body?: unknown }[] }} reading */
+export const projectCount = (reading) =>
+  reading.answers
+    .filter((each) => each.args[1]?.startsWith('/v10/projects'))
+    .flatMap((each) => /** @type {any} */ (each.body)?.projects ?? []).length;
+
 /**
  * Reads one account whole, as the recipe says: every step, once or for each item of an earlier one.
  * Steps run side by side, as many as `run` lets at once; a step for each item waits only for the

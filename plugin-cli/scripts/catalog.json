@@ -3,19 +3,12 @@
     "id": "vercel",
     "name": "Vercel",
     "kind": "hosting",
-    "packages": {
-      "npm": ["vercel", "@astrojs/vercel", "@sveltejs/adapter-vercel"]
-    },
+    "packages": { "npm": ["vercel", "@astrojs/vercel", "@sveltejs/adapter-vercel"] },
     "packagePrefixes": ["@vercel/"],
     "envPrefixes": ["VERCEL_"],
     "configFiles": ["vercel.json", ".vercel/project.json"],
     "linkedIds": [
-      {
-        "kind": "project",
-        "file": ".vercel/project.json",
-        "field": "projectId",
-        "pattern": "^prj_[A-Za-z0-9]{8,64}$"
-      },
+      { "kind": "project", "file": ".vercel/project.json", "field": "projectId", "pattern": "^prj_[A-Za-z0-9]{8,64}$" },
       {
         "kind": "org",
         "file": ".vercel/project.json",
@@ -28,9 +21,7 @@
     "id": "railway",
     "name": "Railway",
     "kind": "hosting",
-    "packages": {
-      "npm": ["@railway/cli"]
-    },
+    "packages": { "npm": ["@railway/cli"] },
     "envPrefixes": ["RAILWAY_"],
     "configFiles": ["railway.json", "railway.toml"]
   },
@@ -38,64 +29,41 @@
     "id": "github",
     "name": "GitHub",
     "kind": "source",
-    "packages": {
-      "npm": ["@octokit/rest", "@octokit/core", "octokit"],
-      "pypi": ["PyGithub"]
-    },
+    "packages": { "npm": ["@octokit/rest", "@octokit/core", "octokit"], "pypi": ["PyGithub"] },
     "envPrefixes": ["GITHUB_APP_"]
   },
   {
     "id": "healthchecks",
     "name": "Healthchecks.io",
     "kind": "monitoring",
-    "envPrefixes": ["HEALTHCHECKS_", "HC_PING_"],
-    "hosts": ["hc-ping.com", "healthchecks.io"]
+    "envPrefixes": ["HEALTHCHECKS_", "HC_PING_", "HEALTHCHECK_PING_"],
+    "hosts": ["hc-ping.com"]
   },
   {
     "id": "supabase",
     "name": "Supabase",
     "kind": "database",
-    "packages": {
-      "npm": ["@supabase/supabase-js", "@supabase/ssr"],
-      "pypi": ["supabase"]
-    },
+    "packages": { "npm": ["@supabase/supabase-js", "@supabase/ssr"], "pypi": ["supabase"] },
     "packagePrefixes": ["@supabase/"],
     "envPrefixes": ["SUPABASE_", "NEXT_PUBLIC_SUPABASE_", "VITE_SUPABASE_", "PUBLIC_SUPABASE_"],
     "configFiles": ["supabase/config.toml"],
-    "linkedIds": [
-      {
-        "kind": "project",
-        "file": "supabase/.temp/project-ref",
-        "pattern": "^[a-z]{20}$"
-      }
-    ]
+    "linkedIds": [{ "kind": "project", "file": "supabase/.temp/project-ref", "pattern": "^[a-z]{20}$" }]
   },
   {
     "id": "neon",
     "name": "Neon",
     "kind": "database",
-    "packages": {
-      "npm": ["@neondatabase/serverless"]
-    },
+    "packages": { "npm": ["@neondatabase/serverless"] },
     "envPrefixes": ["NEON_"],
-    "hosts": ["neon.tech"],
     "linkedIds": [
-      {
-        "kind": "project",
-        "file": ".neon",
-        "field": "projectId",
-        "pattern": "^[a-z]+-[a-z]+-[a-z0-9]{6,8}$"
-      }
+      { "kind": "project", "file": ".neon", "field": "projectId", "pattern": "^[a-z]+-[a-z]+-[a-z0-9]{6,8}$" }
     ]
   },
   {
     "id": "postgres",
     "name": "PostgreSQL",
     "kind": "database",
-    "packages": {
-      "npm": ["pg", "postgres"],
-      "pypi": ["psycopg", "psycopg2", "psycopg2-binary", "asyncpg"]
-    },
+    "packages": { "npm": ["pg", "postgres"], "pypi": ["psycopg", "psycopg2", "psycopg2-binary", "asyncpg"] },
     "envNames": ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"],
     "envPrefixes": ["POSTGRES_"],
     "images": ["postgres", "postgis/postgis", "pgvector/pgvector"]
@@ -104,10 +72,7 @@
     "id": "mysql",
     "name": "MySQL",
     "kind": "database",
-    "packages": {
-      "npm": ["mysql2", "mysql"],
-      "pypi": ["mysqlclient", "PyMySQL"]
-    },
+    "packages": { "npm": ["mysql2", "mysql"], "pypi": ["mysqlclient", "PyMySQL"] },
     "envPrefixes": ["MYSQL_"],
     "images": ["mysql", "mariadb"]
   },
@@ -115,10 +80,7 @@
     "id": "mongodb",
     "name": "MongoDB",
     "kind": "database",
-    "packages": {
-      "npm": ["mongodb", "mongoose"],
-      "pypi": ["pymongo", "motor"]
-    },
+    "packages": { "npm": ["mongodb", "mongoose"], "pypi": ["pymongo", "motor"] },
     "envNames": ["MONGODB_URI", "MONGO_URL"],
     "envPrefixes": ["MONGODB_", "MONGO_"],
     "images": ["mongo"]
@@ -127,10 +89,7 @@
     "id": "redis",
     "name": "Redis",
     "kind": "cache",
-    "packages": {
-      "npm": ["redis", "ioredis"],
-      "pypi": ["redis"]
-    },
+    "packages": { "npm": ["redis", "ioredis"], "pypi": ["redis"] },
     "envNames": ["REDIS_URL"],
     "envPrefixes": ["REDIS_"],
     "images": ["redis", "valkey/valkey"]
@@ -146,10 +105,7 @@
     "id": "rabbitmq",
     "name": "RabbitMQ",
     "kind": "queue",
-    "packages": {
-      "npm": ["amqplib"],
-      "pypi": ["pika"]
-    },
+    "packages": { "npm": ["amqplib"], "pypi": ["pika"] },
     "envPrefixes": ["RABBITMQ_", "AMQP_"],
     "images": ["rabbitmq"]
   },
@@ -182,9 +138,7 @@
     "id": "netlify",
     "name": "Netlify",
     "kind": "hosting",
-    "packages": {
-      "npm": ["netlify-cli", "@astrojs/netlify", "@sveltejs/adapter-netlify"]
-    },
+    "packages": { "npm": ["netlify-cli", "@astrojs/netlify", "@sveltejs/adapter-netlify"] },
     "packagePrefixes": ["@netlify/"],
     "envPrefixes": ["NETLIFY_"],
     "configFiles": ["netlify.toml", ".netlify/state.json"],
@@ -216,16 +170,13 @@
     "name": "Heroku",
     "kind": "hosting",
     "envPrefixes": ["HEROKU_"],
-    "configFiles": ["app.json", "heroku.yml"]
+    "configFiles": ["heroku.yml"]
   },
   {
     "id": "aws",
     "name": "Amazon Web Services",
     "kind": "hosting",
-    "packages": {
-      "npm": ["aws-sdk"],
-      "pypi": ["boto3"]
-    },
+    "packages": { "npm": ["aws-sdk"], "pypi": ["boto3"] },
     "packagePrefixes": ["@aws-sdk/"],
     "envNames": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"]
   },
@@ -233,10 +184,7 @@
     "id": "stripe",
     "name": "Stripe",
     "kind": "payments",
-    "packages": {
-      "npm": ["stripe", "@stripe/stripe-js"],
-      "pypi": ["stripe"]
-    },
+    "packages": { "npm": ["stripe", "@stripe/stripe-js"], "pypi": ["stripe"] },
     "packagePrefixes": ["@stripe/"],
     "envPrefixes": ["STRIPE_", "NEXT_PUBLIC_STRIPE_"]
   },
@@ -244,19 +192,14 @@
     "id": "resend",
     "name": "Resend",
     "kind": "email",
-    "packages": {
-      "npm": ["resend"],
-      "pypi": ["resend"]
-    },
+    "packages": { "npm": ["resend"], "pypi": ["resend"] },
     "envPrefixes": ["RESEND_"]
   },
   {
     "id": "sendgrid",
     "name": "SendGrid",
     "kind": "email",
-    "packages": {
-      "pypi": ["sendgrid"]
-    },
+    "packages": { "pypi": ["sendgrid"] },
     "packagePrefixes": ["@sendgrid/"],
     "envPrefixes": ["SENDGRID_"]
   },
@@ -264,30 +207,21 @@
     "id": "postmark",
     "name": "Postmark",
     "kind": "email",
-    "packages": {
-      "npm": ["postmark"],
-      "pypi": ["postmarker"]
-    },
+    "packages": { "npm": ["postmark"], "pypi": ["postmarker"] },
     "envPrefixes": ["POSTMARK_"]
   },
   {
     "id": "twilio",
     "name": "Twilio",
     "kind": "other",
-    "packages": {
-      "npm": ["twilio"],
-      "pypi": ["twilio"]
-    },
+    "packages": { "npm": ["twilio"], "pypi": ["twilio"] },
     "envPrefixes": ["TWILIO_"]
   },
   {
     "id": "openai",
     "name": "OpenAI",
     "kind": "ai",
-    "packages": {
-      "npm": ["openai", "@ai-sdk/openai"],
-      "pypi": ["openai"]
-    },
+    "packages": { "npm": ["openai", "@ai-sdk/openai"], "pypi": ["openai"] },
     "envNames": ["OPENAI_API_KEY"],
     "envPrefixes": ["OPENAI_"],
     "hosts": ["api.openai.com"]
@@ -296,10 +230,7 @@
     "id": "anthropic",
     "name": "Anthropic",
     "kind": "ai",
-    "packages": {
-      "npm": ["@anthropic-ai/sdk", "@ai-sdk/anthropic"],
-      "pypi": ["anthropic"]
-    },
+    "packages": { "npm": ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], "pypi": ["anthropic"] },
     "envNames": ["ANTHROPIC_API_KEY"],
     "envPrefixes": ["ANTHROPIC_"],
     "hosts": ["api.anthropic.com"]
@@ -308,10 +239,7 @@
     "id": "e2b",
     "name": "E2B",
     "kind": "hosting",
-    "packages": {
-      "npm": ["e2b"],
-      "pypi": ["e2b", "e2b-code-interpreter", "e2b-desktop"]
-    },
+    "packages": { "npm": ["e2b"], "pypi": ["e2b", "e2b-code-interpreter", "e2b-desktop"] },
     "packagePrefixes": ["@e2b/"],
     "envNames": ["E2B_API_KEY"],
     "envPrefixes": ["E2B_"],
@@ -322,10 +250,7 @@
     "id": "elevenlabs",
     "name": "ElevenLabs",
     "kind": "ai",
-    "packages": {
-      "npm": ["elevenlabs", "@ai-sdk/elevenlabs"],
-      "pypi": ["elevenlabs", "livekit-plugins-elevenlabs"]
-    },
+    "packages": { "npm": ["elevenlabs", "@ai-sdk/elevenlabs"], "pypi": ["elevenlabs", "livekit-plugins-elevenlabs"] },
     "packagePrefixes": ["@elevenlabs/"],
     "envNames": ["ELEVENLABS_API_KEY", "ELEVEN_API_KEY"],
     "envPrefixes": ["ELEVENLABS_"],
@@ -341,10 +266,7 @@
     "id": "airtable",
     "name": "Airtable",
     "kind": "database",
-    "packages": {
-      "npm": ["airtable"],
-      "pypi": ["pyairtable"]
-    },
+    "packages": { "npm": ["airtable"], "pypi": ["pyairtable"] },
     "envPrefixes": ["AIRTABLE_"],
     "hosts": ["api.airtable.com"]
   },
@@ -366,10 +288,7 @@
     "id": "firebase",
     "name": "Firebase",
     "kind": "database",
-    "packages": {
-      "npm": ["firebase", "firebase-admin"],
-      "pypi": ["firebase-admin"]
-    },
+    "packages": { "npm": ["firebase", "firebase-admin"], "pypi": ["firebase-admin"] },
     "envPrefixes": ["FIREBASE_", "NEXT_PUBLIC_FIREBASE_"],
     "configFiles": ["firebase.json", ".firebaserc"]
   },
@@ -377,9 +296,7 @@
     "id": "sentry",
     "name": "Sentry",
     "kind": "monitoring",
-    "packages": {
-      "pypi": ["sentry-sdk"]
-    },
+    "packages": { "pypi": ["sentry-sdk"] },
     "packagePrefixes": ["@sentry/"],
     "envPrefixes": ["SENTRY_", "NEXT_PUBLIC_SENTRY_"],
     "configFiles": ["sentry.properties", ".sentryclirc"]
@@ -388,40 +305,28 @@
     "id": "posthog",
     "name": "PostHog",
     "kind": "analytics",
-    "packages": {
-      "npm": ["posthog-js", "posthog-node"],
-      "pypi": ["posthog"]
-    },
+    "packages": { "npm": ["posthog-js", "posthog-node"], "pypi": ["posthog"] },
     "envPrefixes": ["POSTHOG_", "NEXT_PUBLIC_POSTHOG_"]
   },
   {
     "id": "algolia",
     "name": "Algolia",
     "kind": "other",
-    "packages": {
-      "npm": ["algoliasearch"],
-      "pypi": ["algoliasearch"]
-    },
+    "packages": { "npm": ["algoliasearch"], "pypi": ["algoliasearch"] },
     "envPrefixes": ["ALGOLIA_", "NEXT_PUBLIC_ALGOLIA_"]
   },
   {
     "id": "cloudinary",
     "name": "Cloudinary",
     "kind": "storage",
-    "packages": {
-      "npm": ["cloudinary", "next-cloudinary"],
-      "pypi": ["cloudinary"]
-    },
+    "packages": { "npm": ["cloudinary", "next-cloudinary"], "pypi": ["cloudinary"] },
     "envPrefixes": ["CLOUDINARY_"]
   },
   {
     "id": "inngest",
     "name": "Inngest",
     "kind": "queue",
-    "packages": {
-      "npm": ["inngest"],
-      "pypi": ["inngest"]
-    },
+    "packages": { "npm": ["inngest"], "pypi": ["inngest"] },
     "envPrefixes": ["INNGEST_"]
   }
 ]

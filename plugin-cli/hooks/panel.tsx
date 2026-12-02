@@ -177,7 +177,13 @@ interface Setup {
   started?: boolean;
   finished: boolean;
   /** `url`: the page the step under way opened, for when the browser didn't open it. */
-  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: (FoundRow | TokenRow)[]; url?: string }[];
+  steps: {
+    id: string;
+    state: 'done' | 'now' | 'failed' | 'next';
+    text: string;
+    rows?: (FoundRow | TokenRow)[];
+    url?: string;
+  }[];
 }
 interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
@@ -400,7 +406,7 @@ async function changedAt($: EngineInterface): Promise<number> {
 /** Draws again once the state files changed since the last draw, by any session: no reading. */
 const catchUp = ($: EngineInterface) => changedAt($).then((at) => (at > drawnAt ? reload($) : undefined));
 
-/** Draws again whenever the state files change, for as long as the panel is open. */
+/** Draws again whenever the state files change, for as long as the session runs. */
 function watchForReading($: EngineInterface): void {
   $.clock.every(WATCH_EVERY_MS, () => {
     void catchUp($);
@@ -694,6 +700,38 @@ function sparkline(days: readonly (number | null)[]): string | null {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="22" viewBox="0 0 120 22"><polyline points="${points.join(' ')}" fill="none" stroke="#8b8b94" stroke-width="1.5"/></svg>`;
 }
 
+/**
+ * Where this repo's ✕ is kept. A worktree counts as its main checkout; editors differ in the drive
+ * letter's case. Outside a repo, or where Claude Code can't say which one, it is the session's folder.
+ */
+async function closedKey($: EngineInterface): Promise<string> {
+  let root: string | undefined;
+  try {
+    root = (await $.session.repo())?.root;
+  } catch {
+    root = undefined;
+  }
+  return `closed:${(root ?? (await $.session.cwd())).toLowerCase()}`;
+}
+
+/** Whether the person closed the panel in this repo. One that can't be looked up counts as open. */
+async function isClosedHere($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.store.get(await closedKey($))) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps the ✕, or takes it back. Where it can't be kept, the panel opens by itself next time. */
+async function keepClosed($: EngineInterface, closed: boolean): Promise<void> {
+  try {
+    await $.store.set(await closedKey($), closed);
+  } catch {
+    return;
+  }
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     // The person's choice of fields stays on this computer across sessions.
@@ -706,7 +744,8 @@ export const register: Register = (on) => {
     dismissedVersion = typeof dismissed === 'string' ? dismissed : null;
     ownVersion = await readOwnVersion($);
     await $.command.register({ name: COMMAND, description: 'Open the Flashlit panel' });
-    void $.ui.open({ id: PANE, title: 'Flashlit' });
+    // Closed with its ✕ in this repo, it stays closed there until /flashlit.
+    if (!(await isClosedHere($))) void $.ui.open({ id: PANE, title: 'Flashlit' });
     void reload($).then(() => refreshView($));
     watchForReading($);
     $.clock.every(VIEW_EVERY_MS, () => {
@@ -715,8 +754,15 @@ export const register: Register = (on) => {
     return next(e);
   });
 
+  on('ui.close', { id: PANE, origin: { kind: 'person' } }, async ($, e, next) => {
+    await keepClosed($, true);
+    $.ui.toast('/flashlit opens it again.');
+    return next(e);
+  }).catch(($, e, next) => next(e));
+
   on('command.run', { command: COMMAND }, async ($) => {
     await $.ui.open({ id: PANE, title: 'Flashlit' });
+    await keepClosed($, false);
     return { text: 'Flashlit panel opened.' };
   }).catch(($, e, next) => (next.called ? next(e) : { text: 'The Flashlit panel could not open.' }));
 
@@ -956,8 +1002,10 @@ export const register: Register = (on) => {
         ) : null}
         {setup.steps.map((item) => (
           <Box key={`setup-${item.id}`} flexDirection="column">
-            <Text {...(item.state === 'next' ? { dimColor: true } : {})}>
-              {item.state === 'done' ? '✓ ' : item.state === 'now' ? '→ ' : '○ '}
+            <Text
+              {...(item.state === 'next' ? { dimColor: true } : item.state === 'failed' ? { color: 'warning' } : {})}
+            >
+              {{ done: '✓ ', now: '→ ', failed: '✕ ', next: '○ ' }[item.state] ?? '○ '}
               {item.text}
             </Text>
             {item.rows && item.rows.length > 0 ? foundRows(item.rows) : null}

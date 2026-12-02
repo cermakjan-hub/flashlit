@@ -119,8 +119,9 @@ export function saveState(folder, value) {
   writeJson(join(folder, 'reader-state.json'), value);
 }
 
-// `skipped`: the repos the person told the panel not to set up, by repo key (round 6).
-const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scanned', 'answers', 'skipped']);
+// `skipped`: the repos the person told the panel not to set up, by repo key (round 6). `asked`: the
+// Vercel team each repo's questions named, whose reading their yes sends (`setup.mjs`, `askAbout`).
+const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scanned', 'answers', 'skipped', 'asked']);
 
 /**
  * What the panel shows, each part on its own: a part that can't be read starts empty, the rest stay.

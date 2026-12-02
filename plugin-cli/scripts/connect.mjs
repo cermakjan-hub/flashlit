@@ -143,7 +143,7 @@ async function keep(folder, base, organization) {
   });
   if (before?.organizations[0] && !sameOrganization) {
     rmQuietly(join(folder, 'reader-state.json'));
-    updatePanelFile(folder, (file) => ({ ...file, view: null, repos: {}, rounds: {} }));
+    updatePanelFile(folder, (file) => ({ ...file, view: null, repos: {}, rounds: {}, asked: {} }));
   }
   for (const old of before?.organizations ?? []) {
     if (old.key !== organization.key) await revokeKey(before?.url ?? base, old.key);

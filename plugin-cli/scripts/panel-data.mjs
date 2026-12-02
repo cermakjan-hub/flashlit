@@ -6,8 +6,11 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { because, keyLines } from './keys.mjs';
+import * as local from './local.mjs';
 import { ACTING, STALE_DAYS, urgent } from './problems.mjs';
 import { gitOf } from './scan.mjs';
+import { setupView, toCome } from './setup.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,6 +32,51 @@ export function filedRepo(file, place) {
     file.repos[repoKey(place)] ??
     (place.remote ? (Object.values(file.repos).find((repo) => repo?.remote === place.remote) ?? null) : null)
   );
+}
+
+/**
+ * What the panel shows of this computer: its status, the setup, the repo it stands in, the Vercel team
+ * and the dashboard's last view.
+ * @param {{ data: string, organization: { name?: string | null } | null, hasCli: boolean,
+ *   place: { root: string, remote: string | null } }} here
+ */
+export function panelAnswer({ data, organization, hasCli, place }) {
+  const file = local.panelFile(data);
+  const summary = file.summaries.vercel ?? null;
+  const filed = filedRepo(file, place);
+  return {
+    status: panelStatus({
+      connected: organization !== null,
+      hasCli,
+      last: file.rounds.vercel,
+      summary,
+      waiting: existsSync(join(data, 'reading.json')),
+      sentAt: local.state(data).providers.vercel?.sentAt ?? null,
+    }),
+    organization: organization?.name ?? null,
+    // The setup's steps while it runs, and a little after (ADR 0088, `setup.mjs`); on a computer not
+    // yet connected, the steps the chat will take (round 6).
+    setup: setupView(file) ?? (organization ? null : toCome()),
+    repo: {
+      name: place.remote?.split('/').at(-1) ?? place.root.split(/[\\/]/).at(-1),
+      remote: place.remote,
+      filed: filed ? { project: filed.project, unread: filed.unread } : null,
+      skipped: Boolean(file.skipped[repoKey(place)]),
+    },
+    team: summary
+      ? {
+          ...teamView(summary, file.answers.vercel, filed, place.remote),
+          // Where each token belongs, with Flashlit's proposal and why (ADR 0084); null before a
+          // reading from a Flashlit that keeps it.
+          homes:
+            keyLines(summary, file.answers.vercel)?.tokens.map(({ line, proposal, ...token }) => ({
+              ...token,
+              proposal: proposal && { home: proposal.home, because: because(proposal.reason) },
+            })) ?? null,
+        }
+      : null,
+    view: file.view,
+  };
 }
 
 /**

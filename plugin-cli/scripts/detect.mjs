@@ -1,16 +1,16 @@
 // @ts-check
 // Recognizes the services a repo uses from what `scan.mjs` found, by the catalog in `catalog.json`:
-// a package, an env var name, a config file, a Docker image, a host, a linked project ID or the Git
-// remote. Each finding keeps its evidence (file, line, and the name that matched) and the env var
-// names it uses, never a value. Text shaped like a key is left out.
+// a package, an env var name, a config file, a Docker image, an address it calls, a linked project ID
+// or the Git remote. Each finding keeps its evidence (file, line, and the name that matched) and the
+// env var names it uses, never a value. Text shaped like a key is left out.
 
-import { CATALOG, scanRepo } from './scan.mjs';
+import { CATALOG, isFileAt, pypi, scanRepo } from './scan.mjs';
 import { looksSecret } from './flashlit.mjs';
 
-export const SCANNER_VERSION = 'simple-0.6.0';
+// Raised when what counts as a service changes: Flashlit keeps it with each scan.
+export const SCANNER_VERSION = 'simple-0.7.0';
 const MAX_EVIDENCE = 50;
 const MAX_USES = 50;
-const pypi = (/** @type {string} */ name) => name.toLowerCase().replace(/[-_.]+/g, '-');
 
 /** @typedef {{ signal: string, path: string, line: number | null, detail: string }} Evidence */
 /** @typedef {{ name: string, path: string, line: number }} Reference */
@@ -42,9 +42,7 @@ function matches(rule, found) {
           (rule.packagePrefixes ?? []).some((/** @type {string} */ prefix) => found.detail.startsWith(prefix)))
       );
     case 'config_file':
-      return (rule.configFiles ?? []).some(
-        (/** @type {string} */ file) => found.path === file || found.path.endsWith(`/${file}`),
-      );
+      return (rule.configFiles ?? []).some((/** @type {string} */ file) => isFileAt(found.path, file));
     case 'image':
       return (rule.images ?? []).includes(found.detail);
     case 'host_reference':
