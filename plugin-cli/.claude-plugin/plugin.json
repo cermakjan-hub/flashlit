@@ -1,0 +1,18 @@
+{
+  "name": "flashlit",
+  "version": "0.10.0",
+  "description": "Find what this repo runs on and read your Vercel account into Flashlit through the Vercel CLI you're signed in to: one browser approval, no keys to paste, and a panel in Claude Code. Readable source; the README says what it runs and sends.",
+  "author": {
+    "name": "Flashlit",
+    "url": "https://flashlit.app"
+  },
+  "homepage": "https://flashlit.app",
+  "repository": "https://github.com/cermakjan-hub/flashlit",
+  "privacyPolicyUrl": "https://flashlit.app/legal/privacy",
+  "supportUrl": "https://github.com/cermakjan-hub/flashlit/issues",
+  "license": "Apache-2.0",
+  "icon": ".claude-plugin/icon.png",
+  "network": {
+    "hosts": ["flashlit.app", "localhost", "127.0.0.1", "[::1]"]
+  }
+}

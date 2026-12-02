@@ -1,0 +1,12 @@
+{
+  "name": "flashlit",
+  "description": "The Flashlit plugin for Claude Code: see what a repo runs on, and read Vercel through your own CLI.",
+  "owner": { "name": "Flashlit" },
+  "plugins": [
+    {
+      "name": "flashlit",
+      "source": "./plugin-cli",
+      "description": "Find what this repo runs on and read your Vercel account into Flashlit through the Vercel CLI, with a panel beside the chat."
+    }
+  ]
+}
