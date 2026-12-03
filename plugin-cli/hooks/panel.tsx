@@ -49,7 +49,6 @@ const VSCODE_SPACE: Record<Step, number> = { xs: 0.35, sm: 0.5, md: 0.75, lg: 1,
 type Tone = 'ok' | 'warn' | 'crit' | 'neutral';
 type CardValue =
   | { type: 'text'; text: string; mono: boolean; note?: string }
-  | { type: 'link'; text: string; href: string }
   | { type: 'status'; word: string; detail: string; tone: Tone }
   | { type: 'list'; items: string[]; more: number }
   | { type: 'metric'; total: string; days: (number | null)[] }
@@ -83,6 +82,8 @@ interface ViewCard {
   rows: ViewRow[];
   /** Why a domain's renewal, and what else only its seller says, isn't known, and where to look. */
   note?: string | null;
+  /** The page where the person manages a domain, whichever of its fields they chose. */
+  manage?: { label: string; href: string } | null;
   vercel: { account: string; project: string } | null;
 }
 type Color = 'blue' | 'orange' | 'aqua' | 'yellow' | 'magenta' | 'green' | 'violet' | 'red';
@@ -327,8 +328,6 @@ const SEVERITY: Record<Severity, { color: 'error' | 'warning' | 'subtle'; word: 
 
 // A service's row on Home. Its kind's column fits "Source code", the longest kind there is now.
 const KIND_WIDTH = 11;
-/** How many rows a project has on Home: with more services, the last row says how many more. */
-const ROWS = 6;
 
 // The module's own state: it starts over at a reload, and session.start reads it again.
 let data: PanelData | null = null;
@@ -1448,8 +1447,6 @@ export const register: Register = (on) => {
               {value.note ? <Text dimColor> · {value.note}</Text> : null}
             </Text>
           );
-        case 'link':
-          return <Link href={value.href} label={`${value.text} ↗`} />;
         case 'none':
           return <Text dimColor>{value.text}</Text>;
         case 'status': {
@@ -1639,6 +1636,7 @@ export const register: Register = (on) => {
                   each.id === 'plan' || each.id === 'price' ? planOf(each.value, card) : valueOf(each.value, card),
                 ),
               )}
+          {card.manage ? <Link href={card.manage.href} label={`${card.manage.label} ↗`} /> : null}
           {/* Where it came from, as the dashboard's badge, unless a field says it already. */}
           {shown.some((each) => each.id === 'source') && !card.notSeenInLatestScan ? null : (
             <Box flexDirection="row" gap={1}>
@@ -1931,10 +1929,9 @@ export const register: Register = (on) => {
           </Box>
         );
       };
-      /** A project: its dot and name, then a row for each service it uses. */
+      /** A project: its dot and name, then a row for each service it uses, every one of them. */
       const projectLines = (project: ViewProject) => {
         const cards = cardsOf(project);
-        const shown = cards.length > ROWS ? cards.slice(0, ROWS - 1) : cards;
         const open = () => go($, { kind: 'project', id: project.id });
         return entry(
           `line-${project.id}`,
@@ -1953,12 +1950,7 @@ export const register: Register = (on) => {
             meta('No services yet')
           ) : (
             <Box flexDirection="column" gap={space('xs')}>
-              {shown.map((card) => serviceRow(project, card))}
-              {cards.length > shown.length ? (
-                <Box flexDirection="row" paddingLeft={KIND_WIDTH + 1}>
-                  {named(`more-${project.id}`, open, `+${String(cards.length - shown.length)} more`, { quiet: true })}
-                </Box>
-              ) : null}
+              {cards.map((card) => serviceRow(project, card))}
             </Box>
           ),
         );

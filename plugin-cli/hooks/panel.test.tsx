@@ -565,13 +565,14 @@ const domainCard = (place: number) => ({
     {
       id: 'managed_at',
       label: 'Managed at',
-      value: { type: 'link', text: 'Vercel', href: 'https://vercel.example/domains' },
+      value: { type: 'text', text: 'Vercel', mono: false },
     },
     { id: 'status', label: 'Status', value: { type: 'status', word: 'Works', detail: '', tone: 'ok' } },
   ]),
   kind: 'Domain',
   type: 'domain',
   source: 'Imported',
+  manage: { label: 'Manage at Vercel', href: 'https://vercel.example/domains' },
   place,
 });
 /** The panel where web has that domain after its first service, from a Flashlit that sends its fields. */
@@ -650,13 +651,13 @@ test("shows a domain's price and renewal on its project's page, and each field c
   expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeDefined();
   // It has no detail of its own to open, and the rest of its fields stay off until they are chosen.
   expect(await ui.find({ type: 'Button', key: `open-${cardId(9)}` })).toBeUndefined();
-  expect(await ui.find({ type: 'Link', text: /^Vercel ↗/ })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: 'Managed at' })).toBeUndefined();
   await ui.press({ key: 'fields-project' });
   expect(await ui.find({ type: 'Text', text: 'Domains' })).toBeDefined();
   await ui.press({ key: 'field-project-domain-managed_at' });
   await ui.press({ key: 'field-project-domain-renews' });
   await ui.press({ key: 'fields-project' });
-  expect(await ui.find({ type: 'Link', text: /^Vercel ↗/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Managed at' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeUndefined();
   expect(stored.at(-1)).toMatchObject([
     'fields-v3',
@@ -664,6 +665,33 @@ test("shows a domain's price and renewal on its project's page, and each field c
   ]);
   await ui.unmount();
 });
+
+test('links to where a domain is managed, whichever of its fields are chosen', async ($, on) => {
+  engine(on, [], withDomain());
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    const link = { type: 'Link', text: 'Manage at Vercel ↗' } as const;
+    expect(await ui.findAll(link)).toMatchObject([{ props: { href: 'https://vercel.example/domains' } }]);
+    await ui.press({ key: 'fields-project' });
+    for (const id of ['price', 'renews']) await ui.press({ key: `field-project-domain-${id}` });
+    expect(await ui.findAll(link)).toHaveLength(1);
+    for (const id of ['price', 'renews']) await ui.press({ key: `field-project-domain-${id}` });
+    await ui.press({ key: 'fields-project' });
+    await ui.unmount();
+  }
+});
+
+for (const manage of [null, undefined]) {
+  test(`draws a domain without that link where Flashlit sends it as ${manage}`, async ($, on) => {
+    engine(on, [], withDomain(1, { manage }));
+    await started($);
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+    expect(await ui.find({ type: 'Text', text: 'harbor.example.com' })).toBeDefined();
+    expect(await ui.find({ type: 'Link', text: /^Manage at/ })).toBeUndefined();
+    await ui.unmount();
+  });
+}
 
 const RENEWS = { id: 'renews', label: 'Renews' };
 const STATUS = { id: 'status', label: 'Status' };
@@ -968,20 +996,16 @@ test('says of a service Flashlit can connect that it has no price yet', async ($
   await ui.unmount();
 });
 
-for (const [count, rows, more] of [
-  [6, 6, null],
-  [7, 5, '+2 more ›'],
-  [40, 5, '+35 more ›'],
-] as const) {
-  test(`lists ${String(rows)} of ${String(count)} services, and opens the project for the rest`, async ($, on) => {
+for (const count of [6, 7, 40]) {
+  test(`lists every one of a project's ${String(count)} services`, async ($, on) => {
     const cards = Array.from({ length: count }, (_, index) => card(cardId(index), 'supabase', 'Supabase', []));
     engine(on, [], withCards(cards));
     await started($);
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
     await ui.press({ key: 'nav-home' });
-    expect((await ui.findAll({ type: 'Box' })).filter((box) => box.key?.startsWith('row-'))).toHaveLength(rows);
-    expect((await ui.find({ type: 'Button', key: `more-${WEB}` }))?.text ?? null).toBe(more);
-    await ui.press({ key: more ? `more-${WEB}` : `project-${WEB}` });
+    expect((await ui.findAll({ type: 'Box' })).filter((box) => box.key?.startsWith('row-'))).toHaveLength(count);
+    expect(await ui.find({ type: 'Text', text: /more$/ })).toBeUndefined();
+    await ui.press({ key: `project-${WEB}` });
     expect(await ui.find({ type: 'Text', text: `${String(count)} services` })).toBeDefined();
     await ui.unmount();
   });
