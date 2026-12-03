@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing';
-import type { TestBody } from 'claude-code/testing';
+import type { Mounted, TestBody } from 'claude-code/testing';
 
 import { register } from './panel';
 
@@ -9,6 +9,10 @@ const NOW = new Date().toISOString();
 const WEB = '11111111-1111-4111-8111-111111111111';
 const SHOP = '22222222-2222-4222-8222-222222222222';
 const RESEND = '44444444-4444-4444-8444-444444444444';
+// The services of web, and the one of shop.
+const VERCEL_CARD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SUPABASE_CARD = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const SHOP_CARD = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const OWN_VERSION = '0.4.0';
 
 /** A card's field, as a test rewrites one. */
@@ -47,7 +51,7 @@ const VIEW = {
       waiting: 1,
       cards: [
         card(
-          'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          VERCEL_CARD,
           'vercel',
           'Vercel',
           [
@@ -73,7 +77,7 @@ const VIEW = {
           ],
           { account: 'team_acme', project: 'prj_web' },
         ),
-        card('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'supabase', 'Supabase', [
+        card(SUPABASE_CARD, 'supabase', 'Supabase', [
           { id: 'price', label: 'Plan and price', value: { type: 'text', text: 'Pro · $25/mo', mono: false } },
           { id: 'env', label: 'Env var names', value: { type: 'list', items: ['SUPABASE_URL'], more: 0 } },
         ]),
@@ -90,7 +94,7 @@ const VIEW = {
       url: `https://flashlit.example/projects/${SHOP}`,
       waiting: 0,
       cards: [
-        card('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'supabase', 'Supabase', [
+        card(SHOP_CARD, 'supabase', 'Supabase', [
           { id: 'price', label: 'Plan and price', value: { type: 'text', text: 'Free', mono: false } },
         ]),
       ],
@@ -455,7 +459,7 @@ test("keeps a task's title in its row on a terminal, where a link writes its who
   }
 });
 
-test('shows each project on Home in two lines: its name, then its services, each opening what it names', async ($, on) => {
+test('shows each project on Home with a row for each service, each name opening what it names', async ($, on) => {
   engine(on, []);
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
@@ -464,17 +468,18 @@ test('shows each project on Home in two lines: its name, then its services, each
   expect(await ui.find({ type: 'Text', text: 'Harbor' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'dev' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: '1 waiting for your OK' })).toBeDefined();
-  expect(await ui.find({ type: 'Button', key: `line-${WEB}-vercel`, text: 'Vercel ›' })).toBeDefined();
-  expect(await ui.find({ type: 'Button', key: `line-${WEB}-supabase`, text: 'Supabase ›' })).toBeDefined();
-  // A project has its dot and a service never does; a title is bright, a name on the line under it quiet.
+  expect(await ui.find({ type: 'Button', key: `line-${WEB}-${VERCEL_CARD}`, text: 'Vercel ›' })).toBeDefined();
+  expect(await ui.find({ type: 'Button', key: `line-${WEB}-${SUPABASE_CARD}`, text: 'Supabase ›' })).toBeDefined();
+  // A project has its dot and a service never does; a title is bright, a name on the line under it quiet,
+  // and a name that has a row of its own neither.
   expect(await ui.find({ type: 'Box', key: `project-${SHOP}-named` })).toBeDefined();
-  expect(await ui.find({ type: 'Box', key: `line-${WEB}-supabase-named` })).toBeUndefined();
+  expect(await ui.find({ type: 'Box', key: `line-${WEB}-${SUPABASE_CARD}-named` })).toBeUndefined();
   expect((await ui.find({ type: 'Button', key: `project-${SHOP}` }))?.props.dimColor).toBeUndefined();
-  expect((await ui.find({ type: 'Button', key: `line-${WEB}-supabase` }))?.props.dimColor).toBe(true);
+  expect((await ui.find({ type: 'Button', key: `line-${WEB}-${SUPABASE_CARD}` }))?.props.dimColor).toBeUndefined();
   expect((await ui.find({ type: 'Button', key: 'service-supabase' }))?.props.dimColor).toBeUndefined();
   expect((await ui.find({ type: 'Button', key: `service-supabase-${SHOP}` }))?.props.dimColor).toBe(true);
   // A service there opens its detail, with the project it was pressed in first.
-  await ui.press({ key: `line-${SHOP}-supabase` });
+  await ui.press({ key: `line-${SHOP}-${SHOP_CARD}` });
   const projects = await ui.findAll({ type: 'Button', text: /^(web|shop) ›$/ });
   expect(projects.map((each) => each.text)).toEqual(['shop ›', 'web ›']);
   expect(await ui.find({ type: 'Text', text: /you came from here/ })).toBeDefined();
@@ -482,6 +487,542 @@ test('shows each project on Home in two lines: its name, then its services, each
   await ui.press({ key: `project-${SHOP}` });
   expect(await ui.find({ type: 'Text', text: /^Client: Harbor · github\.com\/acme\/shop/ })).toBeDefined();
   await ui.unmount();
+});
+
+/** The panel where web is a project with these services, alone or with shop and its own. */
+const withCards = (cards: object[], shopCards: object[] | null = null) => ({
+  ...PANEL,
+  view: {
+    ...VIEW,
+    projects: [{ ...VIEW.projects[0], cards }, ...(shopCards ? [{ ...VIEW.projects[1], cards: shopCards }] : [])],
+  },
+});
+const textRow = (id: string, text: string): Row => ({ id, label: id, value: { type: 'text', text, mono: false } });
+const noneRow = (id: string, text: string): Row => ({ id, label: id, value: { type: 'none', text } });
+/** A service's ID in a test, by its number. */
+const cardId = (n: number) => `${String(n).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+
+/** A service's row on Home, part by part. */
+async function rowOf(ui: Pick<Mounted, 'find'>, serviceId: string, project = WEB) {
+  const row = await ui.find({ type: 'Box', key: `row-${serviceId}` });
+  const [kind, name, facts] = (row?.children ?? []) as { type: string; props: object; children: { props: object }[] }[];
+  const shown = (await ui.find({ type: 'Button', key: `line-${project}-${serviceId}` }))?.text ?? '';
+  const text = row?.text ?? '';
+  return { row, kind, name, facts, shown, said: text.slice(text.indexOf(shown) + shown.length) };
+}
+
+test('says in a row what a service is, its name and its facts, for every kind and on every surface', async ($, on) => {
+  const [hosting, database] = VIEW.projects[0]?.cards ?? [];
+  // A kind the panel has never seen is a row as any other.
+  const queue = {
+    ...card(cardId(1), 'vercel', 'Vercel', [textRow('price', '$12/yr')]),
+    kind: 'Queue',
+    subtitle: 'kancl-jobs',
+    type: 'service',
+  };
+  const email = {
+    ...card(cardId(2), 'resend', 'Resend', [noneRow('price', 'No price yet'), noneRow('billing', 'Not read')]),
+    kind: 'Email',
+  };
+  engine(on, [], withCards([hosting ?? {}, database ?? {}, queue, email]));
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    await ui.press({ key: 'nav-home' });
+    // A price nothing reads says so, rather than nothing.
+    const rows = await Promise.all([VERCEL_CARD, SUPABASE_CARD, cardId(1), cardId(2)].map((id) => rowOf(ui, id)));
+    expect(rows.map(({ row }) => row?.text)).toEqual([
+      'HostingVercel ›✓ Running',
+      'DatabaseSupabase ›Pro · $25/mo',
+      'QueueVercel · kancl-jobs ›$12/yr',
+      "EmailResend ›Can't read billing yet",
+    ]);
+    for (const { kind, name } of rows) {
+      // The kinds line up, quiet and small, and a name is neither: VS Code alone has it dim, as it
+      // fills every button that isn't.
+      expect(kind?.props).toMatchObject({ width: 11, flexShrink: 0 });
+      expect(kind?.children[0]?.props).toMatchObject({ size: 'footnote', dimColor: true, wrap: 'truncate-end' });
+      expect(name?.children[0]?.props).toMatchObject({ weight: 'medium' });
+      expect((name?.props as { dimColor?: boolean }).dimColor ?? false).toBe(surface === 'vscode');
+    }
+    expect(
+      (await ui.findAll({ type: 'Text', text: /^✓ Running$/ })).some((each) => each.props.color === 'success'),
+    ).toBe(true);
+    await ui.unmount();
+  }
+});
+
+/** A domain as Flashlit sends it: a card at its place among a project's services (ADR 0094). */
+const domainCard = (place: number) => ({
+  ...card(cardId(9), 'domain', 'harbor.example.com', [
+    { id: 'price', label: 'Price', value: { type: 'text', text: '$15 / year', mono: false, note: 'counted on shop' } },
+    {
+      id: 'renews',
+      label: 'Renews',
+      value: { type: 'text', text: 'About 2 Nov 2027', mono: false, note: 'read 3 Dec 2026' },
+      brief: 'renews about 2 Nov 2027',
+    },
+    {
+      id: 'managed_at',
+      label: 'Managed at',
+      value: { type: 'link', text: 'Vercel', href: 'https://vercel.example/domains' },
+    },
+    { id: 'status', label: 'Status', value: { type: 'status', word: 'Works', detail: '', tone: 'ok' } },
+  ]),
+  kind: 'Domain',
+  type: 'domain',
+  source: 'Imported',
+  place,
+});
+/** The panel where web has that domain after its first service, from a Flashlit that sends its fields. */
+const withDomain = (place = 1, domain: Record<string, unknown> = {}) => ({
+  ...PANEL,
+  view: {
+    ...VIEW,
+    projects: [{ ...VIEW.projects[0], domains: [{ ...domainCard(place), ...domain }] }, ...VIEW.projects.slice(1)],
+    fields: {
+      ...VIEW.fields,
+      domain: [
+        { id: 'price', label: 'Price' },
+        { id: 'renews', label: 'Renews' },
+        { id: 'managed_at', label: 'Managed at' },
+        { id: 'status', label: 'Status' },
+      ],
+    },
+    defaults: { ...VIEW.defaults, domain: ['price', 'renews'] },
+  },
+});
+
+test('says a domain in a row of its own at its place, which opens its project', async ($, on) => {
+  engine(on, [], withDomain());
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    await ui.press({ key: 'nav-home' });
+    const rows = (await ui.findAll({ type: 'Box' })).filter((box) => box.key?.startsWith('row-'));
+    expect(rows.map((row) => row.text).slice(0, 3)).toEqual([
+      'HostingVercel ›✓ Running',
+      'Domainharbor.example.com ›$15 / year · renews about 2 Nov 2027',
+      'DatabaseSupabase ›Pro · $25/mo',
+    ]);
+    // What a domain's row says is chosen as any row's.
+    await ui.press({ key: 'fields-row' });
+    await ui.press({ key: 'field-row-domain-renews' });
+    await ui.press({ key: 'field-row-domain-status' });
+    await ui.press({ key: 'fields-row' });
+    expect((await rowOf(ui, cardId(9))).said).toBe('$15 / year · ✓ Works');
+    await ui.press({ key: 'fields-row' });
+    await ui.press({ key: 'field-row-domain-renews' });
+    await ui.press({ key: 'field-row-domain-status' });
+    await ui.press({ key: `line-${WEB}-${cardId(9)}` });
+    expect(await ui.find({ type: 'Text', text: /this repo/ })).toBeDefined();
+    expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeDefined();
+    await ui.unmount();
+  }
+});
+
+test("puts a domain after a project's services where its place is past them, also as its only card", async ($, on) => {
+  const view = withDomain(7);
+  engine(on, [], {
+    ...view,
+    view: {
+      ...view.view,
+      projects: [view.view.projects[0], { ...VIEW.projects[1], cards: [], domains: [domainCard(0)] }],
+    },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  const rows = (await ui.findAll({ type: 'Box' })).filter((box) => box.key?.startsWith('row-'));
+  expect(rows.map((row) => row.text.slice(0, 8))).toEqual(['HostingV', 'Database', 'Domainha', 'Domainha']);
+  expect(await ui.find({ type: 'Text', text: 'No services yet' })).toBeUndefined();
+  await ui.unmount();
+});
+
+test("shows a domain's price and renewal on its project's page, and each field chosen there", async ($, on) => {
+  const stored: unknown[][] = [];
+  engine(on, [], withDomain(), stored);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'harbor.example.com' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^\$15 \/ year/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /counted on shop/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeDefined();
+  // It has no detail of its own to open, and the rest of its fields stay off until they are chosen.
+  expect(await ui.find({ type: 'Button', key: `open-${cardId(9)}` })).toBeUndefined();
+  expect(await ui.find({ type: 'Link', text: /^Vercel ↗/ })).toBeUndefined();
+  await ui.press({ key: 'fields-project' });
+  expect(await ui.find({ type: 'Text', text: 'Domains' })).toBeDefined();
+  await ui.press({ key: 'field-project-domain-managed_at' });
+  await ui.press({ key: 'field-project-domain-renews' });
+  await ui.press({ key: 'fields-project' });
+  expect(await ui.find({ type: 'Link', text: /^Vercel ↗/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeUndefined();
+  expect(stored.at(-1)).toMatchObject([
+    'fields-v3',
+    { project: { domain: ['price', 'managed_at'], service: ['price', 'env'] } },
+  ]);
+  await ui.unmount();
+});
+
+const RENEWS = { id: 'renews', label: 'Renews' };
+const STATUS = { id: 'status', label: 'Status' };
+
+test('says of a domain bought elsewhere that its renewal is not known, and once why and where to look', async ($, on) => {
+  const note = "Not bought in the Vercel account that serves it, so its price and renewal aren't known.";
+  const rows = [
+    { ...RENEWS, value: { type: 'none', text: 'Not known' }, brief: 'renewal not known', always: false },
+    { ...STATUS, value: { type: 'status', word: 'Works', detail: '', tone: 'ok' }, brief: null, always: false },
+  ];
+  engine(on, [], withDomain(1, { rows, note }));
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    await ui.press({ key: 'nav-home' });
+    expect((await rowOf(ui, cardId(9))).said).toBe('renewal not known');
+    await ui.press({ key: `line-${WEB}-${cardId(9)}` });
+    expect(await ui.findAll({ type: 'Text', text: note })).toHaveLength(1);
+    expect(await ui.find({ type: 'Text', text: 'Not known' })).toBeUndefined();
+    // With neither chosen, there is nothing to explain.
+    await ui.press({ key: 'fields-project' });
+    for (const id of ['price', 'renews', 'status']) await ui.press({ key: `field-project-domain-${id}` });
+    expect(await ui.find({ type: 'Text', text: note })).toBeUndefined();
+    expect(await ui.find({ type: 'Text', text: /Works/ })).toBeDefined();
+    for (const id of ['price', 'renews', 'status']) await ui.press({ key: `field-project-domain-${id}` });
+    await ui.press({ key: 'fields-project' });
+    await ui.unmount();
+  }
+});
+
+test("says first that a domain doesn't point to its hosting, whether or not its status was chosen", async ($, on) => {
+  const astray = { type: 'status', word: "Doesn't point to Vercel", detail: '', tone: 'crit' };
+  const [price, renews] = domainCard(1).rows;
+  engine(on, [], withDomain(1, { rows: [{ ...STATUS, value: astray, brief: null, always: true }, price, renews] }));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await rowOf(ui, cardId(9))).said).toBe("✕ Doesn't point to Vercel · $15 / year · renews about 2 Nov 2027");
+  // The person's other fields stay theirs.
+  await ui.press({ key: 'fields-row' });
+  await ui.press({ key: 'field-row-domain-price' });
+  await ui.press({ key: 'field-row-domain-renews' });
+  expect((await rowOf(ui, cardId(9))).said).toBe("✕ Doesn't point to Vercel");
+  await ui.press({ key: 'field-row-domain-price' });
+  await ui.press({ key: 'field-row-domain-renews' });
+  await ui.press({ key: 'fields-row' });
+  await ui.press({ key: `line-${WEB}-${cardId(9)}` });
+  expect(await ui.find({ type: 'Text', text: /Doesn't point to Vercel/ })).toBeDefined();
+  await ui.unmount();
+});
+
+test('keeps a choice of fields from before domains, with the defaults for a domain', async ($, on) => {
+  const kept = {
+    'fields-v3': { project: { vercel: ['cost'], service: [] }, detail: { vercel: ['status'], service: ['price'] } },
+  };
+  engine(on, [], withDomain(), [], undefined, undefined, undefined, { kept });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: /USD 3\.20/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'SUPABASE_URL' })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: /^\$15 \/ year/ })).toBeDefined();
+  await ui.unmount();
+});
+
+test("opens a service's detail from its row, also one of two at a provider, told apart by its own name", async ($, on) => {
+  const [hosting, database] = VIEW.projects[0]?.cards ?? [];
+  const docs = { ...hosting, serviceId: cardId(1), subtitle: 'docs' };
+  engine(on, [], withCards([hosting ?? {}, docs, database ?? {}]));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  const names = await ui.findAll({ type: 'Button', text: /^Vercel.* ›$/ });
+  expect(names.map((each) => each.text).slice(0, 2)).toEqual(['Vercel ›', 'Vercel · docs ›']);
+  await ui.press({ key: `line-${WEB}-${cardId(1)}` });
+  expect(await ui.find({ type: 'Text', text: /you came from here/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'docs' })).toBeDefined();
+  await ui.unmount();
+});
+
+const DOWN: Row = {
+  id: 'status',
+  label: 'Status',
+  value: { type: 'status', word: 'Down', detail: '', tone: 'crit' },
+};
+const METRIC: Row = {
+  id: 'visitors',
+  label: 'Visitors, 30 days',
+  value: { type: 'metric', total: '1.2k', days: [1, 2] },
+};
+const LIST: Row = { id: 'env', label: 'Env var names', value: { type: 'list', items: ['A_KEY', 'B_KEY'], more: 3 } };
+const keysRow = (items: object[], more = 0): Row => ({
+  id: 'keys',
+  label: 'API keys',
+  value: { type: 'keys', items, more, stale: null, unassigned: null, manage: null },
+});
+const KEY = { id: 'k1', name: 'Web deploy', expiry: '21 Dec 2026', tone: 'ok' };
+const ACME = { account: 'team_acme', project: 'prj_web' };
+/** Fields chosen on a computer before the rows had their own. */
+const FIELDS = { project: { vercel: [], service: [] }, detail: { vercel: [], service: [] } };
+
+// ADR 0095: the person chooses what the rows say; a field with nothing to say takes no room.
+test('says the fields chosen for the rows, each in a few words', async ($, on) => {
+  const cases: [Row[], string][] = [
+    [[DOWN, textRow('plan', 'Pro · $20 / month')], '✕ Down · Pro · $20 / month'],
+    [[noneRow('status', 'Not read yet'), textRow('plan', 'Hobby · free')], 'Hobby · free'],
+    // An amount alone is the month's so far, and says so.
+    [[textRow('cost', 'USD 3.20')], 'USD 3.20 this month'],
+    [[textRow('cost', 'USD 3.20 of usage')], 'USD 3.20 of usage'],
+    [[textRow('cost', 'Free')], 'Free'],
+    [[keysRow([KEY], 2), METRIC], '3 keys · 1.2k visitors, 30 days'],
+    [[keysRow([]), LIST], 'A_KEY, B_KEY +3 more'],
+    [[textRow('url', 'web.example')], ''],
+  ];
+  const cards = cases.map(([rows], index) =>
+    card(cardId(index), 'vercel', 'Vercel', rows, { ...ACME, account: `team_${String(index)}` }),
+  );
+  const kept = { ...FIELDS, row: { vercel: ['status', 'plan', 'cost', 'keys', 'visitors', 'env'], service: [] } };
+  const panel = withCards(cards.slice(0, 4), cards.slice(4));
+  engine(on, [], panel, [], undefined, undefined, undefined, { kept: { 'fields-v3': kept } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  for (const [index, each] of cards.entries())
+    expect((await rowOf(ui, each.serviceId, index < 4 ? WEB : SHOP)).said).toBe(cases[index]?.[1] ?? '?');
+  await ui.unmount();
+});
+
+test('chooses what the rows say on Home, and keeps it beside the fields chosen elsewhere', async ($, on) => {
+  const stored: unknown[][] = [];
+  // What a plugin before the rows' fields kept: the rows say what they say by default.
+  engine(on, [], PANEL, stored, undefined, undefined, undefined, { kept: { 'fields-v3': FIELDS } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await rowOf(ui, VERCEL_CARD)).said).toBe('✓ Running');
+  expect((await rowOf(ui, SUPABASE_CARD)).said).toBe('Pro · $25/mo');
+  await ui.press({ key: 'fields-row' });
+  await ui.press({ key: 'field-row-vercel-cost' });
+  await ui.press({ key: 'field-row-vercel-status' });
+  await ui.press({ key: 'field-row-service-env' });
+  await ui.press({ key: 'fields-row' });
+  expect(await ui.find({ type: 'Button', key: 'field-row-vercel-cost' })).toBeUndefined();
+  expect((await rowOf(ui, VERCEL_CARD)).said).toBe('USD 3.20 this month');
+  expect((await rowOf(ui, SUPABASE_CARD)).said).toBe('Pro · $25/mo · SUPABASE_URL');
+  expect(stored.at(-1)).toMatchObject([
+    'fields-v3',
+    { ...FIELDS, row: { vercel: ['plan', 'cost'], service: ['price', 'env'] } },
+  ]);
+  await ui.unmount();
+});
+
+test("marks a team's plan as shared by its projects, not as each project's own", async ($, on) => {
+  const plan = textRow('plan', 'Pro · $20 / month');
+  const web = card(cardId(1), 'vercel', 'Vercel', [plan], ACME);
+  const alone = card(cardId(2), 'vercel', 'Vercel', [plan], { account: 'team_other', project: 'prj_other' });
+  const shop = card(cardId(3), 'vercel', 'Vercel', [plan], { ...ACME, project: 'prj_shop' });
+  engine(on, [], withCards([web, alone], [shop]));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await rowOf(ui, web.serviceId)).said).toBe('Pro · $20 / month · shared by 2');
+  expect((await rowOf(ui, alone.serviceId)).said).toBe('Pro · $20 / month');
+  expect((await rowOf(ui, shop.serviceId, SHOP)).said).toBe('Pro · $20 / month · shared by 2');
+  await ui.unmount();
+});
+
+/** A Vercel service a scan found, not connected. */
+const FOUND_VERCEL = {
+  ...card(cardId(1), 'vercel', 'Vercel', [noneRow('price', 'No price yet')]),
+  type: 'service',
+  source: 'Repo scan',
+};
+const status = (state: string) => ({ state, action: 'refresh', text: state, readAt: null });
+
+test('offers to connect what Flashlit can, in the chat, and nothing for a service it can not', async ($, on) => {
+  const runs: string[][] = [];
+  const found = { ...FOUND_VERCEL, serviceId: cardId(2) };
+  engine(on, runs, { ...withCards([FOUND_VERCEL, card(cardId(3), 'stripe', 'Stripe', [])], [found]) });
+  const filled: string[] = [];
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await ui.find({ type: 'Button', key: `connect-${cardId(1)}` }))?.props.label).toBe('Connect');
+  expect(await ui.find({ type: 'Button', key: `connect-${cardId(3)}` })).toBeUndefined();
+  // Its billing can be read, once it is connected.
+  expect((await rowOf(ui, cardId(1))).said).toBe('Connect');
+  // With the CLI connected, another repo's service is matched in a session there.
+  expect(await ui.find({ type: 'Button', key: `connect-${cardId(2)}` })).toBeUndefined();
+  const before = runs.length;
+  await ui.press({ key: `connect-${cardId(1)}` });
+  // Only the words, in the chat's box: the person sends them, and nothing runs here.
+  expect(filled).toEqual(['Connect my Vercel to Flashlit']);
+  expect(runs.slice(before).filter((argv) => argv[2] !== 'panel')).toEqual([]);
+  expect(await ui.find({ type: 'Text', text: /"Connect my Vercel to Flashlit" is in the chat/ })).toBeDefined();
+  await ui.unmount();
+});
+
+for (const state of ['not_read', 'no_cli', 'signed_out', 'not_connected']) {
+  test(`offers Connect for every project's found service while Vercel is ${state}`, async ($, on) => {
+    const found = { ...FOUND_VERCEL, serviceId: cardId(2) };
+    engine(on, [], { ...withCards([FOUND_VERCEL], [found]), status: status(state) });
+    await started($);
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+    await ui.press({ key: 'nav-home' });
+    expect(await ui.find({ type: 'Button', key: `connect-${cardId(1)}` })).toBeDefined();
+    expect(await ui.find({ type: 'Button', key: `connect-${cardId(2)}` })).toBeDefined();
+    await ui.unmount();
+  });
+}
+
+test('offers the sign-in in the row of a service whose CLI a reading found signed out', async ($, on) => {
+  const runs: string[][] = [];
+  const own = card(cardId(1), 'vercel', 'Vercel', [], ACME);
+  // Read by another computer: this one's sign-in says nothing of it.
+  const theirs = card(cardId(2), 'vercel', 'Vercel', [], { account: 'team_other', project: 'prj_other' });
+  engine(on, runs, { ...withCards([own, theirs]), status: { ...status('signed_out'), action: 'sign_in' } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await ui.find({ type: 'Button', key: `connect-${cardId(1)}` }))?.props.label).toBe('Sign in');
+  expect(await ui.find({ type: 'Button', key: `connect-${cardId(2)}` })).toBeUndefined();
+  await ui.press({ key: `connect-${cardId(1)}` });
+  expect(runs.some((argv) => argv[2] === 'login')).toBe(true);
+  await ui.unmount();
+});
+
+test('offers nothing to connect in the row of a connected service', async ($, on) => {
+  engine(on, [], withCards([card(cardId(1), 'vercel', 'Vercel', [], ACME), { ...FOUND_VERCEL, serviceId: cardId(2) }]));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await ui.findAll({ type: 'Button' })).filter((each) => each.key?.startsWith('connect-'))).toEqual([]);
+  await ui.unmount();
+});
+
+// ADR 0095: where nothing reads a service's billing, the panel says that, not that there is no price.
+test("says it can't read a service's billing, in its row and on its card, and nothing else's", async ($, on) => {
+  const found = card(cardId(1), 'resend', 'Resend', [noneRow('price', 'No price yet')]);
+  const planned = card(cardId(2), 'supabase', 'Supabase', [textRow('price', 'Pro · no price yet')]);
+  // A price entered on the dashboard, and billing something reads, stay as Flashlit says them.
+  const entered = card(cardId(3), 'stripe', 'Stripe', [textRow('price', '$20/mo')]);
+  const billed = card(cardId(4), 'openai', 'OpenAI', [
+    textRow('price', 'Tier 2 · no price yet'),
+    textRow('billing', 'Nov 2026 · $31.20'),
+  ]);
+  // Vercel's billing can be read, once it is connected.
+  const vercel = { ...FOUND_VERCEL, serviceId: cardId(5) };
+  const cards = [found, planned, entered, billed, vercel];
+  engine(on, [], withCards(cards), [], undefined, undefined, undefined, {
+    kept: { 'fields-v3': { ...FIELDS, project: { vercel: ['plan'], service: ['price'] } } },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  const onCard = async (text: string) => (await ui.findAll({ type: 'Text', text })).length;
+  expect(
+    await Promise.all(
+      ["Can't read billing yet", "Pro · can't read billing yet", '$20/mo', 'Tier 2 · no price yet', 'No price yet'].map(
+        onCard,
+      ),
+    ),
+  ).toEqual([1, 1, 1, 1, 1]);
+  await ui.press({ key: 'nav-home' });
+  expect(await Promise.all(cards.map(async ({ serviceId }) => (await rowOf(ui, serviceId)).said))).toEqual([
+    "Can't read billing yet",
+    "Pro · can't read billing yet",
+    '$20/mo',
+    'Tier 2 · no price yet',
+    'Connect',
+  ]);
+  await ui.unmount();
+});
+
+test('says of a service with no monthly cost that it is free, or that nothing can read its billing', async ($, on) => {
+  const unspent = VIEW.providers.map((each) => ({ ...each, monthly: '$0.00' }));
+  const panel = withCards([
+    card(cardId(1), 'vercel', 'Vercel', [textRow('plan', 'Hobby · free')], ACME),
+    card(cardId(2), 'supabase', 'Supabase', [noneRow('price', 'No price yet')]),
+  ]);
+  engine(on, [], { ...panel, view: { ...panel.view, providers: unspent } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  const line = async (provider: string) => (await ui.find({ type: 'Box', key: `service-line-${provider}` }))?.text;
+  expect(await line('vercel')).toContain('Free');
+  expect(await line('supabase')).toContain("Can't read billing yet");
+  await ui.unmount();
+});
+
+test('says of a service Flashlit can connect that it has no price yet', async ($, on) => {
+  const panel = withCards([FOUND_VERCEL]);
+  const unspent = VIEW.providers.map((each) => ({ ...each, monthly: '$0.00' }));
+  engine(on, [], { ...panel, view: { ...panel.view, providers: unspent } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await ui.find({ type: 'Box', key: 'service-line-vercel' }))?.text).toContain('No price yet');
+  await ui.unmount();
+});
+
+for (const [count, rows, more] of [
+  [6, 6, null],
+  [7, 5, '+2 more ›'],
+  [40, 5, '+35 more ›'],
+] as const) {
+  test(`lists ${String(rows)} of ${String(count)} services, and opens the project for the rest`, async ($, on) => {
+    const cards = Array.from({ length: count }, (_, index) => card(cardId(index), 'supabase', 'Supabase', []));
+    engine(on, [], withCards(cards));
+    await started($);
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+    await ui.press({ key: 'nav-home' });
+    expect((await ui.findAll({ type: 'Box' })).filter((box) => box.key?.startsWith('row-'))).toHaveLength(rows);
+    expect((await ui.find({ type: 'Button', key: `more-${WEB}` }))?.text ?? null).toBe(more);
+    await ui.press({ key: more ? `more-${WEB}` : `project-${WEB}` });
+    expect(await ui.find({ type: 'Text', text: `${String(count)} services` })).toBeDefined();
+    await ui.unmount();
+  });
+}
+
+test('says a project has no services yet', async ($, on) => {
+  engine(on, [], withCards([]));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: 'No services yet' })).toBeDefined();
+  await ui.unmount();
+});
+
+test('keeps a row in its panel, however long its kind, name and facts, and however narrow the panel', async ($, on) => {
+  const long = {
+    ...card(cardId(1), 'supabase', 'Supabase', [textRow('price', 'Pro · trial ends in 12 days · then $25.00 / month')]),
+    kind: 'A kind nobody has thought of yet',
+    subtitle: '🚀 kancl-production-eu-central-1-replica',
+  };
+  engine(on, [], withCards([long]));
+  await started($);
+  for (const [bodyColumns, name] of [
+    [100, 'Supabase · 🚀 kancl-production-eu-centra… ›'],
+    [60, 'Supabase · 🚀 kancl-prod… ›'],
+    [40, 'Supabase · 🚀 ka… ›'],
+    [28, 'Supabas… ›'],
+  ] as const) {
+    for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+      const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface });
+      await ui.press({ key: 'nav-home' });
+      const { row, kind, facts, shown } = await rowOf(ui, cardId(1));
+      // A name is cut for its width; its facts go under it where they don't fit, and are cut there.
+      expect(shown).toBe(name);
+      expect(row?.props.flexWrap).toBe('wrap');
+      expect(kind?.children[0]?.props).toMatchObject({ wrap: 'truncate-end' });
+      expect(facts?.props).toMatchObject({ flexGrow: 1, minWidth: 0, justifyContent: 'flex-end' });
+      expect(facts?.children[0]?.props).toMatchObject({ wrap: 'truncate-end' });
+      await ui.unmount();
+    }
+  }
 });
 
 test('shows each service on Home in two lines: its name and spend, then its projects, each opening what it names', async ($, on) => {
@@ -1070,6 +1611,36 @@ test('stops offering to set a repo up once the person says it is not this repo, 
   await ui.unmount();
 });
 
+// ADR 0094: a newer version's recipe reads more than the person's yes covers, and asks once more.
+test('asks once to share what this version reads beyond the yes already given, and runs the answer', async ($, on) => {
+  const runs: string[][] = [];
+  const more = 'Flashlit can show what your domains cost. For that, share with it from now on their prices?';
+  engine(on, runs, { ...PANEL, status: { ...PANEL.status, state: 'connected', more } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Share more with Flashlit?' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: more })).toBeDefined();
+  await ui.press({ key: 'more-no' });
+  expect(runs.find((argv) => argv[2] === 'read')?.slice(-2)).toEqual(['--more', 'no']);
+  await ui.press({ key: 'more-yes' });
+  expect(
+    runs
+      .filter((argv) => argv[2] === 'read')
+      .at(-1)
+      ?.slice(-2),
+  ).toEqual(['--more', 'yes']);
+  await ui.unmount();
+});
+
+test('has no such question once it is answered, nor from a script that asks none', async ($, on) => {
+  engine(on, [], { ...PANEL, status: { ...PANEL.status, state: 'connected', more: null } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Share more with Flashlit?' })).toBeUndefined();
+  expect(await ui.find({ type: 'Button', key: 'more-yes' })).toBeUndefined();
+  await ui.unmount();
+});
+
 // Round 6: a repo another computer put in Flashlit is set up, whatever this computer sent.
 test('offers no setup for a repo already in a Flashlit project', async ($, on) => {
   engine(on, [], { ...NOT_SCANNED, repo: PANEL.repo });
@@ -1256,7 +1827,7 @@ test('renames the organization from Home, and Cancel leaves it as it was', async
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   await ui.press({ key: 'nav-home' });
   await ui.press({ key: 'org-rename' });
-  await ui.press({ key: 'org-rename-cancel' });
+  await ui.press({ key: 'org-name-cancel' });
   expect(runs.filter((argv) => argv[2] === 'org')).toEqual([]);
   await ui.press({ key: 'org-rename' });
   await ui.input({ key: 'org-name', text: 'cermak.jan22', kind: 'submit' });

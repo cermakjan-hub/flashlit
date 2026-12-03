@@ -113,13 +113,34 @@ export async function accounts(cli, read) {
   return [{ id: String(user?.id), name: String(user?.username) }];
 }
 
-/** The answers a step's own command got, among a reading's. @param {any} step @param {Answer[]} answers */
-const answersOf = (step, answers) =>
-  answers.filter((answer) =>
-    step.api
-      ? answer.args[0] === 'api' && String(answer.args[1]).split('?')[0] === step.api
-      : answer.args[0] === step.command[0],
-  );
+/**
+ * The answers a step's own command got, among a reading's: for a step for each item, whatever item its
+ * path named.
+ * @param {any} step @param {Answer[]} answers
+ */
+const answersOf = (step, answers) => {
+  if (!step.api) return answers.filter((answer) => answer.args[0] === step.command[0]);
+  const path = String(step.api).split('/');
+  return answers.filter((answer) => {
+    const asked = String(answer.args[1]).split('?')[0]?.split('/') ?? [];
+    return (
+      answer.args[0] === 'api' &&
+      asked.length === path.length &&
+      path.every((part, index) => part.startsWith('{') || part === asked[index])
+    );
+  });
+};
+
+/**
+ * Whether a step for each item runs for this one: it has one of the fields `where` names, its name is
+ * under none of the domains in `notUnder`, and a name the step puts in a path is one plain part of it
+ * that the reader doesn't refuse.
+ * @param {any} step @param {any} item
+ */
+const runsFor = (step, item) =>
+  (!step.where || step.where.some((/** @type {string} */ field) => item[field])) &&
+  (!step.notUnder || !step.notUnder.some((/** @type {string} */ end) => String(item.name).endsWith(`.${end}`))) &&
+  (!step.api?.includes('{item.name}') || (/^[a-z0-9_][a-z0-9_.-]*$/i.test(item.name) && !NEVER.test(item.name)));
 
 /** How many Vercel projects a reading holds. @param {{ answers: { args: string[], body?: unknown }[] }} reading */
 export const projectCount = (reading) =>
@@ -131,11 +152,12 @@ export const projectCount = (reading) =>
  * Reads one account whole, as the recipe says: every step, once or for each item of an earlier one.
  * Steps run side by side, as many as `run` lets at once; a step for each item waits only for the
  * step that lists the items. With `part`, only the steps the recipe reads `later`, or only the others;
- * a later step for each item takes the items from `known`, the answers the first part got.
+ * a later step for each item takes the items from `known`, the answers the first part got. `yes` is how
+ * far the person's yes goes: a step that needs more of one doesn't run (`yes.mjs`).
  * @param {Cli} cli @param {string} account @param {Date} now @param {'first' | 'later'} [part]
- * @param {Answer[]} [known]
+ * @param {Answer[]} [known] @param {number} [yes]
  */
-export async function readAccount(cli, account, now, part, known = []) {
+export async function readAccount(cli, account, now, part, known = [], yes = cli.recipe.yes) {
   const day = (/** @type {number} */ ms) => new Date(ms).toISOString().slice(0, 10);
   // The last 32 days, as Flashlit reads them back: above a month, so the first day of a monthly
   // billing period is always in.
@@ -157,7 +179,9 @@ export async function readAccount(cli, account, now, part, known = []) {
     if (step.each && !recipeReads.slice(0, index).some((earlier) => earlier.name === step.each && earlier.items))
       throw new Error(`The recipe's step "${String(step.name)}" lists no items.`);
   });
-  const reads = recipeReads.filter((step) => part === undefined || Boolean(step.later) === (part === 'later'));
+  const reads = recipeReads.filter(
+    (step) => (step.yes ?? 1) <= yes && (part === undefined || Boolean(step.later) === (part === 'later')),
+  );
   // Once a step fails, the reading fails, so the other steps start no new run.
   const stop = { failed: false };
   const watched = (/** @type {Promise<Answer[]>} */ promise) =>
@@ -178,7 +202,11 @@ export async function readAccount(cli, account, now, part, known = []) {
           ? listed.then(async (got) => {
               const list = got.flatMap((answer) => (answer.status === 200 ? (at(answer.body, items) ?? []) : []));
               const each = await Promise.all(
-                list.map((item) => follow(cli, step, { ...values, 'item.id': String(item.id) }, stop)),
+                list
+                  .filter((item) => runsFor(step, item))
+                  .map((item) =>
+                    follow(cli, step, { ...values, 'item.id': String(item.id), 'item.name': String(item.name) }, stop),
+                  ),
               );
               return each.flat();
             })
@@ -246,7 +274,7 @@ export async function addLater(cli, folder) {
   if (!isObject(kept) || !Array.isArray(kept.answers) || !isObject(marker)) return;
   if (marker.readAt !== kept.readAt || marker.done) return;
   const readAt = new Date(String(kept.readAt));
-  const later = await readAccount(cli, String(kept.account), readAt, 'later', kept.answers);
+  const later = await readAccount(cli, String(kept.account), readAt, 'later', kept.answers, kept.yes ?? 1);
   // A newer reading kept meanwhile has later steps of its own.
   const now = readJson(join(folder, KEPT));
   if (!isObject(now) || !Array.isArray(now.answers) || now.readAt !== kept.readAt) return;

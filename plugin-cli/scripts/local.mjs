@@ -104,8 +104,10 @@ export function saveConfig(folder, value) {
 }
 
 /**
- * When each provider was last sent and tried, and a problem the next session says once.
- * @typedef {{ sentAt: string | null, triedAt: string | null, problem: string | null }} ProviderRun
+ * When each provider was last sent and tried, and a problem the next session says once; and how far the
+ * person's yes goes, what they said no to, and what a session told them of (`yes.mjs`).
+ * @typedef {{ sentAt: string | null, triedAt: string | null, problem: string | null, yes?: number,
+ *   no?: number, told?: number }} ProviderRun
  * @param {string} folder
  * @returns {{ providers: Record<string, ProviderRun> }}
  */
@@ -114,9 +116,11 @@ export function state(folder) {
   return isObject(file) && isObject(file.providers) ? { providers: file.providers } : { providers: {} };
 }
 
-/** @param {string} folder @param {{ providers: Record<string, ProviderRun> }} value */
-export function saveState(folder, value) {
-  writeJson(join(folder, 'reader-state.json'), value);
+/** Changes what is kept of one provider's runs, and leaves the rest. @param {string} folder @param {string} id @param {Partial<ProviderRun>} change */
+export function updateRun(folder, id, change) {
+  const { providers } = state(folder);
+  const run = { sentAt: null, triedAt: null, problem: null, ...providers[id], ...change };
+  writeJson(join(folder, 'reader-state.json'), { providers: { ...providers, [id]: run } });
 }
 
 // `skipped`: the repos the person told the panel not to set up, by repo key (round 6). `asked`: the

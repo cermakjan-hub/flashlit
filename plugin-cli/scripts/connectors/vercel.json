@@ -13,6 +13,15 @@
   "always": ["--non-interactive"],
   "team": "team_",
   "accounts": { "list": "teams", "personal": "user" },
+  "sends": "with their deploys, domains, visitors, usage and costs, and the tokens' names, scopes and dates",
+  "yes": 2,
+  "more": {
+    "2": {
+      "what": "each domain's renewal price, end date and auto-renew, when you bought or moved it, its DNS provider and nameservers, whether it points to Vercel, and its certificates' names, dates and auto-renew",
+      "can": "show what your domains cost and when they renew, and warn you before one ends",
+      "says": "share my domains"
+    }
+  },
   "reads": [
     {
       "name": "teams",
@@ -90,7 +99,61 @@
       "each": "projects",
       "api": "/v9/projects/{item.id}/domains",
       "query": { "limit": "100", "teamId": "{team}" },
+      "items": "domains",
       "keep": { "domains": [{ "name": true, "verified": true, "redirect": true }] }
+    },
+    {
+      "name": "account domains",
+      "why": "the team's domains: until when each is paid, whether it renews by itself, when it was bought, and its nameservers",
+      "yes": 2,
+      "api": "/v5/domains",
+      "query": { "limit": "100", "teamId": "{team}" },
+      "page": { "all": "domains" },
+      "items": "domains",
+      "keep": {
+        "domains": [
+          {
+            "name": true,
+            "serviceType": true,
+            "nameservers": [true],
+            "renew": true,
+            "expiresAt": true,
+            "boughtAt": true,
+            "transferredAt": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "domain price",
+      "why": "what renewing each domain bought at Vercel costs, and for how many years",
+      "yes": 2,
+      "each": "account domains",
+      "where": ["renew", "expiresAt"],
+      "api": "/v1/registrar/domains/{item.name}/price",
+      "query": { "teamId": "{team}" },
+      "keep": { "years": true, "renewalPrice": true }
+    },
+    {
+      "name": "domain setup",
+      "why": "whether each project's domain names point to Vercel",
+      "yes": 2,
+      "later": true,
+      "each": "domains",
+      "notUnder": ["vercel.app", "now.sh"],
+      "api": "/v6/domains/{item.name}/config",
+      "query": { "teamId": "{team}" },
+      "keep": { "misconfigured": true }
+    },
+    {
+      "name": "certificates",
+      "why": "until when each certificate of the team's domains lasts, and whether it renews by itself",
+      "yes": 2,
+      "later": true,
+      "api": "/v8/certs",
+      "query": { "limit": "100", "teamId": "{team}" },
+      "page": { "all": "certs" },
+      "keep": { "certs": [{ "cns": [true], "expiresAt": true, "autoRenew": true }] }
     },
     {
       "name": "deploys",

@@ -48,7 +48,8 @@ const VSCODE_SPACE: Record<Step, number> = { xs: 0.35, sm: 0.5, md: 0.75, lg: 1,
 
 type Tone = 'ok' | 'warn' | 'crit' | 'neutral';
 type CardValue =
-  | { type: 'text'; text: string; mono: boolean }
+  | { type: 'text'; text: string; mono: boolean; note?: string }
+  | { type: 'link'; text: string; href: string }
   | { type: 'status'; word: string; detail: string; tone: Tone }
   | { type: 'list'; items: string[]; more: number }
   | { type: 'metric'; total: string; days: (number | null)[] }
@@ -61,7 +62,15 @@ type CardValue =
       manage: { href: string; provider: string } | null;
     }
   | { type: 'none'; text: string };
-type CardType = 'vercel' | 'service';
+type CardType = 'vercel' | 'service' | 'domain';
+/** `brief` is how a row on Home says it. What is wrong with a domain shows `always`, chosen or not. */
+interface ViewRow {
+  id: string;
+  label: string;
+  value: CardValue;
+  brief?: string | null;
+  always?: boolean;
+}
 interface ViewCard {
   serviceId: string;
   provider: string;
@@ -71,7 +80,9 @@ interface ViewCard {
   type: CardType;
   source: string;
   notSeenInLatestScan: boolean;
-  rows: { id: string; label: string; value: CardValue }[];
+  rows: ViewRow[];
+  /** Why a domain's renewal, and what else only its seller says, isn't known, and where to look. */
+  note?: string | null;
   vercel: { account: string; project: string } | null;
 }
 type Color = 'blue' | 'orange' | 'aqua' | 'yellow' | 'magenta' | 'green' | 'violet' | 'red';
@@ -86,6 +97,8 @@ interface ViewProject {
   url: string;
   waiting: number;
   cards: ViewCard[];
+  /** Its domains, each at its place among the cards (ADR 0094); absent from a Flashlit from before them. */
+  domains?: (ViewCard & { place: number })[];
 }
 /** What a provider has charged since `since`, the month's first day. */
 interface Spent {
@@ -186,8 +199,18 @@ interface Setup {
   }[];
 }
 interface PanelData {
-  /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
-  status: { state: string; action: Action; text: string; readAt: string | null; quiet?: boolean };
+  /**
+   * `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083).
+   * `more`: what this version asks to share beyond the yes already given (ADR 0094).
+   */
+  status: {
+    state: string;
+    action: Action;
+    text: string;
+    readAt: string | null;
+    quiet?: boolean;
+    more?: string | null;
+  };
   organization: string | null;
   /** The setup's steps while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
   setup?: Setup | null;
@@ -218,12 +241,9 @@ interface Answer {
 type Action = 'refresh' | 'sign_in' | 'connect' | 'set_up';
 type Place =
   { kind: 'home' } | { kind: 'project'; id: string } | { kind: 'service'; provider: string; from: string | null };
-type Picking = 'project' | 'detail';
-/** Fields chosen for a project's cards and for a service's detail. */
-interface Chosen {
-  project: Record<CardType, string[]>;
-  detail: Record<CardType, string[]>;
-}
+/** Where fields are chosen: for the rows on Home, for a project's cards and for a service's detail. */
+type Picking = 'row' | 'project' | 'detail';
+type Chosen = Record<Picking, Record<CardType, string[]>>;
 
 const ACTION_LABELS: Record<Action, string> = {
   refresh: 'Read again',
@@ -250,11 +270,33 @@ const BUSY: Record<Action | Errand, string> = {
   org: 'Renaming the organization…',
 };
 
-// A service's detail compares its projects: cost, deploys and keys first, where a provider has them.
+// A row says whether the service works and what it's paid for (ADR 0095), and of a domain what it costs
+// and when it renews. A service's detail compares its projects: cost, deploys and keys first, where a
+// provider has them.
+const ROW_DEFAULTS: Record<CardType, string[]> = {
+  vercel: ['status', 'plan'],
+  service: ['price'],
+  domain: ['price', 'renews'],
+};
 const DETAIL_DEFAULTS: Record<CardType, string[]> = {
   vercel: ['status', 'cost', 'deployments', 'keys'],
   service: ['price', 'keys', 'env'],
+  // A domain is no service with a detail of its own.
+  domain: [],
 };
+
+/** What the field picker calls each type's cards. */
+const CARD_TYPES: Record<CardType, string> = {
+  vercel: 'Vercel projects',
+  service: 'Other services',
+  domain: 'Domains',
+};
+
+/** The providers Flashlit connects from this computer: each with a recipe in `scripts/connectors`. */
+const CONNECTS = new Map([['vercel', 'Vercel']]);
+/** How Flashlit ends a service's plan and price without a price, and what the panel says where nothing can read one. */
+const NO_PRICE = /\bno price yet$/i;
+const UNREADABLE = "Can't read billing yet";
 
 const PROJECT_COLORS: Record<Color, string> = {
   blue: '#3b82f6',
@@ -283,6 +325,11 @@ const SEVERITY: Record<Severity, { color: 'error' | 'warning' | 'subtle'; word: 
   info: { color: 'subtle', word: 'When you can' },
 };
 
+// A service's row on Home. Its kind's column fits "Source code", the longest kind there is now.
+const KIND_WIDTH = 11;
+/** How many rows a project has on Home: with more services, the last row says how many more. */
+const ROWS = 6;
+
 // The module's own state: it starts over at a reload, and session.start reads it again.
 let data: PanelData | null = null;
 let busy: string | null = null;
@@ -293,10 +340,8 @@ let choosingFields: Picking | null = null;
 let choosingKeys: { project: string; keys: Set<string> } | null = null;
 /** A token whose home the person is changing: the projects ticked, or the whole team. */
 let changingHome: { token: string; projects: Set<string>; team: boolean } | null = null;
-/** A token whose note the person is writing, and the text so far. */
-let writingNote: { token: string; text: string } | null = null;
-/** The organization's new name while Rename's field is open on Home (ADR 0089). */
-let renaming: { text: string } | null = null;
+/** The one field the person is writing in, and the text so far: a new name or a token's note. */
+let writing: { key: string; text: string } | null = null;
 let chosen: Chosen | null = null;
 let serviceSearch = '';
 /** This plugin's version, from its plugin.json, read at session start. */
@@ -461,13 +506,14 @@ async function fillChat(
   $.ui.invalidate('ui.render');
 }
 
-/** Puts the setup's first words in the chat's box: the setup runs in the chat, never here (round 6). */
-const startInChat = ($: EngineInterface) =>
-  fillChat($, 'Set up Flashlit here', {
-    filled: '"Set up Flashlit here" is in the chat: press Enter.',
-    draft: 'The chat has a message in it: send or clear it, then ask Claude to set up Flashlit here.',
-    none: 'Ask Claude in the chat: "Set up Flashlit here".',
+/** Puts a request in the chat's box, such as the setup's: it runs in the chat, never here (round 6). */
+const askInChat = ($: EngineInterface, ask: string) =>
+  fillChat($, ask, {
+    filled: `"${ask}" is in the chat: press Enter.`,
+    draft: `The chat has a message in it: send or clear it, then ask Claude: "${ask}".`,
+    none: `Ask Claude in the chat: "${ask}".`,
   });
+const startInChat = ($: EngineInterface) => askInChat($, 'Set up Flashlit here');
 
 /** "Not this repo": the panel stops offering to set this repo up, here and in every panel. */
 async function skipRepo($: EngineInterface): Promise<void> {
@@ -511,7 +557,7 @@ async function act($: EngineInterface, action: Action | Errand, args: string[] =
   try {
     const answer =
       action === 'refresh'
-        ? asAnswer(await fl($, ['read', await $.session.cwd()], LONG_MS))
+        ? asAnswer(await fl($, ['read', await $.session.cwd(), ...args], LONG_MS))
         : action === 'keys' ||
             action === 'inbox' ||
             action === 'autoupdate' ||
@@ -573,8 +619,7 @@ function closeChoices(): void {
   choosingFields = null;
   choosingKeys = null;
   changingHome = null;
-  writingNote = null;
-  renaming = null;
+  writing = null;
 }
 
 function back($: EngineInterface): void {
@@ -586,19 +631,27 @@ function back($: EngineInterface): void {
 }
 
 function chosenOf(view: View): Chosen {
-  return (
-    chosen ?? {
-      // The dashboard's defaults, with a Vercel project's keys too: the panel is where they are chosen (ADR 0077).
-      project: {
-        vercel: view.defaults.vercel.includes('keys') ? view.defaults.vercel : [...view.defaults.vercel, 'keys'],
-        service: view.defaults.service,
-      },
-      detail: DETAIL_DEFAULTS,
-    }
-  );
+  const { vercel } = view.defaults;
+  return {
+    // The dashboard's defaults, with a Vercel project's keys too: the panel is where they are chosen
+    // (ADR 0077). A choice kept before a type of card came has none for it.
+    project: {
+      ...view.defaults,
+      vercel: vercel.includes('keys') ? vercel : [...vercel, 'keys'],
+      ...chosen?.project,
+    },
+    row: { ...ROW_DEFAULTS, ...chosen?.row },
+    detail: { ...DETAIL_DEFAULTS, ...chosen?.detail },
+  };
 }
 
-function fieldsFor(view: View, where: 'project' | 'detail', type: CardType): string[] {
+/** A project's cards, with its domains at their places among them. */
+function cardsOf({ cards, domains = [] }: ViewProject): ViewCard[] {
+  const before = cards.flatMap((card, index) => [...domains.filter(({ place }) => place === index), card]);
+  return [...before, ...domains.filter(({ place }) => place >= cards.length)];
+}
+
+function fieldsFor(view: View, where: Picking, type: CardType): string[] {
   return chosenOf(view)[where][type];
 }
 
@@ -630,6 +683,9 @@ function expiry(token: Token): string {
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** A name cut to `max` characters: VS Code draws a button's text whole, past the panel's edge. */
+const cut = (text: string, max: number) => ([...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text);
 
 /** Whether version `a` is above `b`, number by number; false when either isn't plain numbers. */
 function isNewer(a: string, b: string): boolean {
@@ -734,10 +790,11 @@ async function keepClosed($: EngineInterface, closed: boolean): Promise<void> {
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
-    // The person's choice of fields stays on this computer across sessions.
+    // The person's choice of fields stays on this computer across sessions; one kept before the rows
+    // had fields gets theirs.
     const kept = await $.store.get(FIELDS_KEY);
     if (isObject(kept) && isObject(kept.project) && isObject(kept.detail)) {
-      chosen = kept as unknown as Chosen;
+      chosen = { row: ROW_DEFAULTS, ...kept } as unknown as Chosen;
     }
     autoUpdateDeclined = (await $.store.get(AUTO_UPDATE_DECLINED)) === true;
     const dismissed = await $.store.get(UPDATE_DISMISSED);
@@ -782,9 +839,10 @@ export const register: Register = (on) => {
     const draws = e.surface === 'desktop' || e.surface === 'mobile';
     /**
      * VS Code's panel (extension 2.1.332) takes spacing only as a number of lines or characters, and
-     * drops a step's name, so a box's text sat on its border there: the one place the panel draws VS
-     * Code its own way. VS Code also fills every Button but a dim one in its theme's button colour,
-     * whatever `plain` says. That stays: dimmed, nothing in the panel caught the eye (owner, 0.5.1).
+     * drops a step's name, so a box's text sat on its border there. VS Code also fills every Button
+     * but a dim one in its theme's button colour, whatever `plain` says. That stays: dimmed, nothing in
+     * the panel caught the eye (owner, 0.5.1). Only a row's name is dim there, or every row would be
+     * filled. These two are all the panel draws VS Code its own way.
      */
     const vscode = e.surface === 'vscode';
     const space = (step: Step) => (vscode ? VSCODE_SPACE[step] : step);
@@ -835,18 +893,40 @@ export const register: Register = (on) => {
       />
     );
 
+    const write = (key: string, text = '') => redraw($, () => (writing = { key, text }));
+    /** The field `write` opened for `key`, or null: Enter saves what is in it, and Cancel closes it. */
+    const writingIn = (key: string, placeholder: string, save: (text: string) => unknown) => {
+      const open = writing?.key === key && !busy ? writing : null;
+      return open ? (
+        <Box key={`${key}-field`} flexDirection="row" alignItems="center" gap={space('lg')}>
+          <Input
+            key={key}
+            placeholder={placeholder}
+            value={open.text}
+            submitLabel="save"
+            onInput={(value) => redraw($, () => (open.text = value))}
+            onSubmit={(value) => {
+              writing = null;
+              void save(value);
+            }}
+          />
+          {textButton(`${key}-cancel`, 'Cancel', () => redraw($, () => (writing = null)))}
+        </Box>
+      ) : null;
+    };
+
     /**
      * A name that opens what it names, as a web app's link: text ending in a ›, the only part of a
      * card or row that is pressed. A title is bright; a name it links to, on the line under it, is
-     * quiet, dim until the pointer is on it. A project always has its colour's dot before its name
-     * and a service never does, so the two never look alike. A desktop draws a Button's text at one
-     * size and in its own colour, so the dot stands outside it.
+     * quiet, dim until the pointer is on it. A row's name is between the two. A project always has its
+     * colour's dot before its name and a service never does, so the two never look alike. A desktop
+     * draws a Button's text at one size and in its own colour, so the dot stands outside it.
      */
     const named = (
       key: string,
       onPress: () => void,
       name: string,
-      options: { color?: Color; quiet?: boolean } = {},
+      options: { color?: Color; quiet?: boolean; row?: boolean } = {},
     ) => {
       const button = (
         <Button
@@ -856,9 +936,9 @@ export const register: Register = (on) => {
             void catchUp($);
             onPress();
           }}
-          {...(options.quiet ? { dimColor: true } : {})}
+          {...(options.quiet || (options.row && vscode) ? { dimColor: true } : {})}
         >
-          <Text weight={options.quiet ? 'regular' : 'semibold'}>{name}</Text>
+          <Text weight={options.quiet ? 'regular' : options.row ? 'medium' : 'semibold'}>{name}</Text>
           <Text dimColor> ›</Text>
         </Button>
       );
@@ -971,6 +1051,25 @@ export const register: Register = (on) => {
       !panel.repo.skipped &&
       repoProject(panel) === null &&
       ['connected', 'not_read', 'waiting', 'signed_out', 'no_cli'].includes(panel.status.state);
+    /** A box that asks the person for something, with a button for each answer. */
+    const askBox = (title: string, text: string, answers: ReturnType<typeof textButton>[]) => (
+      <Box
+        flexDirection="column"
+        gap={space('xs')}
+        borderStyle="round"
+        borderColor="suggestion"
+        paddingX={1}
+        paddingY={space('xs')}
+      >
+        <Text weight="semibold">{title}</Text>
+        <Text>{text}</Text>
+        {busy ? null : (
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            {answers}
+          </Box>
+        )}
+      </Box>
+    );
     const setup = panel.setup ?? null;
     // While the setup runs, its steps stand in for the status, each checked when done: a signed-out
     // CLI or an unread team is what the setup is about to fix, and each window it opens is said here,
@@ -1025,23 +1124,15 @@ export const register: Register = (on) => {
     ) : nextStep ? (
       // Connected, and this repo not set up yet: what comes next, and a way into the chat, rather than
       // a warning that nothing is read (round 5), worded as what it is (round 6).
-      <Box
-        flexDirection="column"
-        gap={space('xs')}
-        borderStyle="round"
-        borderColor="suggestion"
-        paddingX={1}
-        paddingY={space('xs')}
-      >
-        <Text weight="semibold">This repo isn't scanned yet</Text>
-        <Text>Claude scans it on this computer, and asks before anything is shared.</Text>
-        {busy ? null : (
-          <Box flexDirection="row" gap={1} flexWrap="wrap">
-            {textButton('setup-start', 'Scan it in the chat', () => startInChat($), true)}
-            {textButton('setup-skip', 'Not this repo', () => skipRepo($))}
-          </Box>
-        )}
-      </Box>
+      askBox("This repo isn't scanned yet", 'Claude scans it on this computer, and asks before anything is shared.', [
+        textButton('setup-start', 'Scan it in the chat', () => startInChat($), true),
+        textButton('setup-skip', 'Not this repo', () => skipRepo($)),
+      ])
+    ) : panel.status.more ? (
+      askBox('Share more with Flashlit?', panel.status.more, [
+        textButton('more-yes', 'Share it', () => act($, 'refresh', ['--more', 'yes']), true),
+        textButton('more-no', 'No', () => act($, 'refresh', ['--more', 'no'])),
+      ])
     ) : panel.status.state === 'connected' ? null : panel.status.quiet ? (
       meta(panel.status.text)
     ) : (
@@ -1192,30 +1283,16 @@ export const register: Register = (on) => {
         {textButton(`home-cancel-${token.id}`, 'Cancel', () => redraw($, () => (changingHome = null)))}
       </Box>
     );
-    /** A note's field: Enter saves it, and an empty one clears the note. */
-    const noteField = (token: TokenHome, writing: NonNullable<typeof writingNote>) => (
-      <Box key="note-field" flexDirection="row" alignItems="center" gap={space('lg')}>
-        <Input
-          key={`note-${token.id}`}
-          placeholder="What is it for? Never the token itself."
-          value={writing.text}
-          submitLabel="save"
-          onInput={(value) => redraw($, () => (writing.text = value))}
-          onSubmit={(value) => {
-            writingNote = null;
-            void saveHomes(['--note', token.id, value]);
-          }}
-        />
-        {textButton(`note-cancel-${token.id}`, 'Cancel', () => redraw($, () => (writingNote = null)))}
-      </Box>
-    );
     const tokenRow = (token: TokenHome) => {
       const change = changingHome?.token === token.id ? changingHome : null;
-      const writing = writingNote?.token === token.id ? writingNote : null;
+      // An empty note clears it.
+      const noteField = writingIn(`note-${token.id}`, 'What is it for? Never the token itself.', (text) =>
+        saveHomes(['--note', token.id, text]),
+      );
       const open = (next: () => void) => () =>
         redraw($, () => {
           changingHome = null;
-          writingNote = null;
+          writing = null;
           next();
         });
       return boxed(
@@ -1231,12 +1308,12 @@ export const register: Register = (on) => {
               {`Proposed: ${homeWords(token.proposal.home)}${token.proposal.because ? `, as ${token.proposal.because}` : ''}`}
             </Text>
           ) : null,
-          token.note && !writing
+          token.note && !noteField
             ? meta(`${token.noteBy === 'claude' ? "Claude's note" : 'Note'}: ${token.note}`)
             : null,
-          change ? homePicker(token, change) : writing ? noteField(token, writing) : null,
+          change ? homePicker(token, change) : noteField,
         ],
-        busy || change || writing
+        busy || change || noteField
           ? null
           : [
               token.proposal ? textButton(`home-accept-${token.id}`, 'Save', () => saveHomes([token.id]), true) : null,
@@ -1251,7 +1328,7 @@ export const register: Register = (on) => {
               textButton(
                 `note-${token.id}`,
                 token.note ? 'Edit note' : 'Add note',
-                open(() => (writingNote = { token: token.id, text: token.note ?? '' })),
+                open(() => write(`note-${token.id}`, token.note ?? '')),
               ),
             ],
       );
@@ -1365,7 +1442,14 @@ export const register: Register = (on) => {
     const valueOf = (value: CardValue, card: ViewCard): RenderChildren => {
       switch (value.type) {
         case 'text':
-          return <Text mono={value.mono}>{value.text}</Text>;
+          return (
+            <Text mono={value.mono}>
+              {value.text}
+              {value.note ? <Text dimColor> · {value.note}</Text> : null}
+            </Text>
+          );
+        case 'link':
+          return <Link href={value.href} label={`${value.text} ↗`} />;
         case 'none':
           return <Text dimColor>{value.text}</Text>;
         case 'status': {
@@ -1404,16 +1488,24 @@ export const register: Register = (on) => {
     const pagesOf = (provider: string) =>
       panel.view?.providers.find((each) => each.provider === provider)?.links ?? null;
 
-    /** A card's plan, with where to change it at the provider: Flashlit never changes a plan. */
-    const planWithLink = (value: RenderChildren, card: ViewCard): RenderChildren => {
+    /** Whether nothing reads a service's billing, and nothing the panel offers would (ADR 0095). */
+    const unreadable = (card: ViewCard) =>
+      !CONNECTS.has(card.provider) && !card.rows.some(({ id, value }) => id === 'billing' && value.type !== 'none');
+    /** A plan or price as the panel says it: where nothing can read the price, that, rather than that there is none. */
+    const priceOf = (value: CardValue, card: ViewCard): CardValue => {
+      if (!('text' in value) || !unreadable(card)) return value;
+      const said = value.type === 'none' ? UNREADABLE : UNREADABLE.replace('C', 'c');
+      return { ...value, text: value.text.replace(NO_PRICE, said) };
+    };
+
+    /** A card's plan or price, with where to change the plan at the provider: Flashlit never changes one. */
+    const planOf = (value: CardValue, card: ViewCard): RenderChildren => {
       const href = pagesOf(card.provider)?.plan;
-      return href ? (
+      return (
         <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
-          {value}
-          <Link href={href} label="Change plan ↗" />
+          {valueOf(priceOf(value, card), card)}
+          {href ? <Link href={href} label="Change plan ↗" /> : null}
         </Box>
-      ) : (
-        value
       );
     };
 
@@ -1501,7 +1593,9 @@ export const register: Register = (on) => {
       opens: (() => void) | null,
       options: { marked?: boolean; head?: RenderChildren } = {},
     ) => {
-      const shown = card.rows.filter((each) => fields.includes(each.id));
+      const said = card.rows.filter((each) => !(card.note && each.id === 'renews'));
+      const shown = said.filter((each) => each.always || fields.includes(each.id));
+      const note = fields.every((id) => said.some((each) => each.id === id)) ? null : card.note;
       return (
         <Box
           key={card.serviceId}
@@ -1534,16 +1628,15 @@ export const register: Register = (on) => {
               </Box>
             </Box>
           )}
-          {shown.length === 0
+          {note ? meta(note) : null}
+          {shown.length === 0 && !note
             ? meta('No fields chosen: pick some with Fields.')
             : shown.map((each) =>
                 field(
                   `${card.serviceId}-${each.id}`,
                   each.label,
                   // A Vercel card's plan, or another service's plan and price.
-                  each.id === 'plan' || each.id === 'price'
-                    ? planWithLink(valueOf(each.value, card), card)
-                    : valueOf(each.value, card),
+                  each.id === 'plan' || each.id === 'price' ? planOf(each.value, card) : valueOf(each.value, card),
                 ),
               )}
           {/* Where it came from, as the dashboard's badge, unless a field says it already. */}
@@ -1596,9 +1689,9 @@ export const register: Register = (on) => {
         </Box>
       ) : null;
 
-    const cardGroups = (where: 'project' | 'detail', types: readonly CardType[]) =>
+    const cardGroups = (where: Picking, types: readonly CardType[]) =>
       types.map((type) => ({
-        name: type === 'vercel' ? 'Vercel projects' : 'Other services',
+        name: CARD_TYPES[type],
         type,
         fields: view.fields[type],
         on: fieldsFor(view, where, type),
@@ -1725,17 +1818,18 @@ export const register: Register = (on) => {
             ],
       );
 
-    // Home: every project and every service in two lines each, a name and then what it is linked to,
-    // each name opening what it names; what needs attention sits between them, a task to a box.
+    // Home: every project with a row for each service it uses, and every service with the projects
+    // that use it, each name opening what it names; what needs attention sits between, a task to a box.
     if (current.kind === 'home') {
       // A project's waiting services are answered in the project; those for a project not made yet stay here.
       const tasks = view.tasks.filter((task) => task.kind !== APPROVALS || task.project === null);
       const ownTasks = pluginTasks().filter((task) => task !== null);
       const waiting = view.projects.reduce((sum, project) => sum + project.waiting, 0);
+      const allCards = view.projects.flatMap((project) => cardsOf(project));
       const buckets = [...new Set(view.projects.map((project) => project.bucket))];
       const found = view.providers.filter((provider) => matchesSearch(provider, serviceSearch));
-      /** Two lines in a rounded box: the name with a note on its right, then the names it links to. */
-      const twoLines = (key: string, first: RenderChildren, right: RenderChildren, second: RenderChildren) => (
+      /** A rounded box: a name with a note on its right, then what is under it. */
+      const entry = (key: string, first: RenderChildren, right: RenderChildren, under: RenderChildren) => (
         <Box
           key={key}
           flexDirection="column"
@@ -1747,7 +1841,7 @@ export const register: Register = (on) => {
           paddingY={space('sm')}
         >
           {heading(first, right)}
-          {second}
+          {under}
         </Box>
       );
       // The names a row links to, quiet on the line under its title, with room between them.
@@ -1756,15 +1850,96 @@ export const register: Register = (on) => {
           {children}
         </Box>
       );
-      /** A project: its dot and name, then each service it uses, which opens that service's detail. */
+      // A long kind, name or fact is cut, and facts with no room beside the name go under it, at the
+      // right edge all the same, so a row has at most two lines.
+      const nameWidth = Math.max(8, Math.min(Math.round(columns * 0.4), columns - 24));
+      /** A field as a row says it, in a few words; null when it has nothing to say. */
+      const fact = ({ id, label, value: read, brief }: ViewRow, card: ViewCard): RenderChildren | null => {
+        if (brief) return brief;
+        const value = id === 'price' ? priceOf(read, card) : read;
+        switch (value.type) {
+          case 'none':
+            return value.text === UNREADABLE ? valueOf(value, card) : null;
+          case 'keys':
+            return value.items.length > 0 ? plural(value.items.length + value.more, 'key') : null;
+          case 'metric':
+            return `${value.total} ${label.toLowerCase()}`;
+          case 'text': {
+            // An amount alone would read as a monthly price (round 4), and a team's plan as each project's.
+            if (id === 'cost' && /\d$/.test(value.text)) return `${value.text} this month`;
+            const team = id === 'plan' ? card.vercel?.account : undefined;
+            const sharing = view.projects.filter(({ cards }) =>
+              cards.some((each) => team !== undefined && each.vercel?.account === team),
+            ).length;
+            return sharing > 1 ? `${value.text} · shared by ${String(sharing)}` : value.text;
+          }
+          default:
+            return valueOf(value, card);
+        }
+      };
+      /**
+       * What a row offers for a service Flashlit connects from this computer: connecting it in the chat,
+       * or its CLI's sign-in once a reading found it signed out. Nothing where the project's is connected
+       * already; with the CLI connected, another repo's is matched in the chat of a session there.
+       */
+      const connectOffer = (project: ViewProject, card: ViewCard) => {
+        const name = CONNECTS.get(card.provider);
+        const key = `connect-${card.serviceId}`;
+        const { state } = panel.status;
+        if (!name || busy) return null;
+        if (card.vercel) {
+          const lost = state === 'signed_out' && card.vercel.account === panel.team?.account.id;
+          return lost ? textButton(key, 'Sign in', () => act($, 'sign_in')) : null;
+        }
+        const done = project.cards.some((each) => each.provider === card.provider && each.vercel);
+        const elsewhere = state === 'connected' && repoProject(panel)?.id !== project.id;
+        return done || elsewhere
+          ? null
+          : textButton(key, 'Connect', () => askInChat($, `Connect my ${name} to Flashlit`));
+      };
+      /**
+       * A service in a project: its kind, its name, which opens its detail, its facts and what it offers.
+       * A domain is one too, and opens the project, where its card is.
+       */
+      const serviceRow = (project: ViewProject, card: ViewCard) => {
+        const chosen = fieldsFor(view, 'row', card.type);
+        const shown = card.rows.filter((row) => row.always || chosen.includes(row.id));
+        const facts = shown.flatMap((row) => fact(row, card) ?? []);
+        const opens: Place =
+          card.type === 'domain'
+            ? { kind: 'project', id: project.id }
+            : { kind: 'service', provider: card.provider, from: project.id };
+        return (
+          <Box key={`row-${card.serviceId}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+            <Box width={KIND_WIDTH} flexShrink={0}>
+              <Text size="footnote" dimColor wrap="truncate-end">
+                {card.kind}
+              </Text>
+            </Box>
+            {named(
+              `line-${project.id}-${card.serviceId}`,
+              () => go($, opens),
+              cut(card.subtitle ? `${card.title} · ${card.subtitle}` : card.title, nameWidth),
+              { row: true },
+            )}
+            <Box flexGrow={1} minWidth={0} justifyContent="flex-end" alignItems="center" columnGap={1}>
+              <Text wrap="truncate-end">
+                {facts.map((each, index) => [index > 0 ? <Text dimColor> · </Text> : null, each])}
+              </Text>
+              {connectOffer(project, card)}
+            </Box>
+          </Box>
+        );
+      };
+      /** A project: its dot and name, then a row for each service it uses. */
       const projectLines = (project: ViewProject) => {
-        const services = [...new Map(project.cards.map((card) => [card.provider, card])).values()];
-        return twoLines(
+        const cards = cardsOf(project);
+        const shown = cards.length > ROWS ? cards.slice(0, ROWS - 1) : cards;
+        const open = () => go($, { kind: 'project', id: project.id });
+        return entry(
           `line-${project.id}`,
           [
-            named(`project-${project.id}`, () => go($, { kind: 'project', id: project.id }), project.name, {
-              color: project.color,
-            }),
+            named(`project-${project.id}`, open, project.name, { color: project.color }),
             project.clientName ? <Box key="client">{meta(project.clientName)}</Box> : null,
           ],
           project.waiting > 0 ? (
@@ -1774,23 +1949,33 @@ export const register: Register = (on) => {
           ) : (
             meta(project.status)
           ),
-          services.length === 0
-            ? meta('No services yet')
-            : links(
-                services.map((card) =>
-                  named(
-                    `line-${project.id}-${card.provider}`,
-                    () => go($, { kind: 'service', provider: card.provider, from: project.id }),
-                    card.title,
-                    { quiet: true },
-                  ),
-                ),
-              ),
+          cards.length === 0 ? (
+            meta('No services yet')
+          ) : (
+            <Box flexDirection="column" gap={space('xs')}>
+              {shown.map((card) => serviceRow(project, card))}
+              {cards.length > shown.length ? (
+                <Box flexDirection="row" paddingLeft={KIND_WIDTH + 1}>
+                  {named(`more-${project.id}`, open, `+${String(cards.length - shown.length)} more`, { quiet: true })}
+                </Box>
+              ) : null}
+            </Box>
+          ),
         );
+      };
+      /** What a service with no cost a month costs: nothing, or what nothing has read. */
+      const priceNote = (provider: string) => {
+        const cards = allCards.filter((card) => card.provider === provider);
+        const prices = cards
+          .flatMap((card) => card.rows.filter((row) => row.id === (card.vercel ? 'plan' : 'price')))
+          .map(({ value }) => ('text' in value ? value.text : ''));
+        if (prices.some((price) => NO_PRICE.test(price)))
+          return meta(cards.every(unreadable) ? UNREADABLE : 'No price yet');
+        return prices.some((price) => /free$/i.test(price)) ? meta('Free') : null;
       };
       /** A service: its mark and name, its spend this month, then each project that uses it. */
       const serviceLines = (provider: ViewProvider) =>
-        twoLines(
+        entry(
           `service-line-${provider.provider}`,
           [
             <Box key="mark">{markOf(provider.provider, provider.title)}</Box>,
@@ -1800,7 +1985,7 @@ export const register: Register = (on) => {
               provider.title,
             ),
           ],
-          perMonth(provider.monthly, provider.spent),
+          perMonth(provider.monthly, provider.spent) ?? priceNote(provider.provider),
           provider.projects.length === 0
             ? meta('In no project')
             : links(
@@ -1829,35 +2014,16 @@ export const register: Register = (on) => {
             {busy ? null : (
               <Box flexDirection="row" gap={1}>
                 {/* An owner renames the organization here as on the dashboard; Flashlit checks the role (ADR 0089). */}
-                {textButton('org-rename', 'Rename', () =>
-                  redraw($, () => (renaming = { text: view.organization.name })),
-                )}
+                {textButton('org-rename', 'Rename', () => write('org-name', view.organization.name))}
                 {/* Another Flashlit account or organization: connecting again replaces this computer's key. */}
                 {textButton('switch-account', 'Switch account', () => act($, 'switch'))}
               </Box>
             )}
           </Box>
-          {renaming && !busy ? (
-            <Box flexDirection="row" alignItems="center" gap={space('lg')}>
-              <Input
-                key="org-name"
-                placeholder="The organization's name"
-                value={renaming.text}
-                submitLabel="save"
-                onInput={(value) => {
-                  const open = renaming;
-                  if (open) redraw($, () => (open.text = value));
-                }}
-                onSubmit={(value) => {
-                  renaming = null;
-                  void act($, 'org', ['rename', value]);
-                }}
-              />
-              {textButton('org-rename-cancel', 'Cancel', () => redraw($, () => (renaming = null)))}
-            </Box>
-          ) : null}
+          {writingIn('org-name', "The organization's name", (name) => act($, 'org', ['rename', name]))}
           <Box flexDirection="column" gap={space('md')}>
-            {section('Projects')}
+            {heading(section('Projects'), fieldsButton('row'))}
+            {picker('row', cardGroups('row', [...new Set(allCards.map((card) => card.type))]))}
             {view.projects.length === 0 ? meta('No projects yet.') : null}
             {buckets.map((bucket) => (
               <Box key={bucket ?? 'all'} flexDirection="column" gap={space('md')}>
@@ -2020,7 +2186,8 @@ export const register: Register = (on) => {
         </Box>,
       );
     }
-    const types = [...new Set(project.cards.map((card) => card.type))];
+    const cards = cardsOf(project);
+    const types = [...new Set(cards.map((card) => card.type))];
     const isRepo = repoProject(panel)?.id === project.id;
     const waiting = view.suggestions.filter((suggestion) => suggestion.project?.id === project.id);
     // The project's own tasks, as Home lists them, with each waiting service a task in place of the
@@ -2061,11 +2228,15 @@ export const register: Register = (on) => {
         ) : null}
         {heading(section(plural(project.cards.length, 'service')), fieldsButton('project'))}
         {picker('project', cardGroups('project', types))}
-        {project.cards.length === 0 ? meta('No services yet.') : null}
+        {cards.length === 0 ? meta('No services yet.') : null}
         <Box flexDirection="column" gap={space('xl')}>
-          {project.cards.map((card) =>
-            serviceCard(card, fieldsFor(view, 'project', card.type), () =>
-              go($, { kind: 'service', provider: card.provider, from: project.id }),
+          {cards.map((card) =>
+            serviceCard(
+              card,
+              fieldsFor(view, 'project', card.type),
+              card.type === 'domain'
+                ? null
+                : () => go($, { kind: 'service', provider: card.provider, from: project.id }),
             ),
           )}
         </Box>

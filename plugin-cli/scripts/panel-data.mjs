@@ -9,8 +9,10 @@ import { dirname, join, resolve } from 'node:path';
 import { because, keyLines } from './keys.mjs';
 import * as local from './local.mjs';
 import { ACTING, STALE_DAYS, urgent } from './problems.mjs';
+import { recipe } from './read.mjs';
 import { gitOf } from './scan.mjs';
 import { setupView, toCome } from './setup.mjs';
+import { moreToAsk } from './yes.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -52,6 +54,7 @@ export function panelAnswer({ data, organization, hasCli, place }) {
       summary,
       waiting: existsSync(join(data, 'reading.json')),
       sentAt: local.state(data).providers.vercel?.sentAt ?? null,
+      more: moreToAsk(data, recipe('vercel'))?.question ?? null,
     }),
     organization: organization?.name ?? null,
     // The setup's steps while it runs, and a little after (ADR 0088, `setup.mjs`); on a computer not
@@ -81,15 +84,25 @@ export function panelAnswer({ data, organization, hasCli, place }) {
 
 /**
  * The panel's status and its one action, in the order a person meets them. `waiting`: a reading
- * is kept here for the person's first yes. `sentAt`: when the last reading arrived.
+ * is kept here for the person's first yes. `sentAt`: when the last reading arrived. `more`: what this
+ * version asks to share beyond the yes already given (`yes.mjs`).
  *
  * A reading that failed is a warning when the person can act on it, or nothing has arrived for
  * `STALE_DAYS`; otherwise it is `quiet`, a line under the data, since the next reading tries again
  * (ADR 0083). A round from before classes counts as Flashlit's.
  * @param {{ connected: boolean, hasCli: boolean, last: any, summary: any, waiting?: boolean,
- *   sentAt?: string | null, now?: number }} input
+ *   sentAt?: string | null, more?: string | null, now?: number }} input
  */
-export function panelStatus({ connected, hasCli, last, summary, waiting = false, sentAt = null, now = Date.now() }) {
+export function panelStatus({
+  connected,
+  hasCli,
+  last,
+  summary,
+  waiting = false,
+  sentAt = null,
+  more = null,
+  now = Date.now(),
+}) {
   const readAt = summary?.readAt ?? null;
   if (!connected)
     return { state: 'not_connected', action: 'connect', text: "Claude isn't connected to Flashlit", readAt };
@@ -112,7 +125,7 @@ export function panelStatus({ connected, hasCli, last, summary, waiting = false,
       readAt,
     };
   }
-  if (summary) return { state: 'connected', action: 'refresh', text: 'Vercel connected', readAt };
+  if (summary) return { state: 'connected', action: 'refresh', text: 'Vercel connected', readAt, more };
   return waiting
     ? {
         state: 'waiting',

@@ -4,12 +4,13 @@
 // words. Anyone in a team can choose a name, and any member can write a token's note.
 
 /**
- * At most `max` letters, digits, spaces and plain punctuation: 48 for a name, 100 for a note.
- * @param {unknown} text @param {number} [max]
+ * At most `max` letters, digits, spaces and plain punctuation: 48 for a name, 100 for a note. `also`: the
+ * other characters kept, as of a price.
+ * @param {unknown} text @param {number} [max] @param {string} [also]
  */
-export const plain = (text, max = 48) => {
+export const plain = (text, max = 48, also = '') => {
   const kept = String(text ?? '')
-    .replace(/[^\p{L}\p{N} ._&'()+@/-]/gu, '')
+    .replace(new RegExp(`[^\\p{L}\\p{N} ._&'()+@/${also}-]`, 'gu'), '')
     .replace(/\s+/g, ' ')
     .trim();
   return kept.length > max ? `${kept.slice(0, max - 1)}…` : kept || '?';

@@ -7,9 +7,11 @@ import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
 import { recipe } from './read.mjs';
+import { sharedToo } from './yes.mjs';
 
 /** The provider a line names while it is about one: Vercel, the only one with a recipe today. */
-const PROVIDER = recipe('vercel').name;
+const VERCEL = recipe('vercel');
+const PROVIDER = VERCEL.name;
 
 /**
  * The steps in the order the person meets them (round 5): each service found that connects through a
@@ -201,7 +203,8 @@ export function sendQuestion(data, key) {
     "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
     ...(usesVercel
       ? [
-          "Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates.",
+          `Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, ${VERCEL.sends}.`,
+          ...sharedToo(VERCEL).map((line) => `And ${line}.`),
         ]
       : []),
   ];
@@ -242,19 +245,28 @@ export function chooseCli(data, key, chosen) {
 }
 
 /**
- * Keeps the Vercel team a question in this repo names. Its yes sends that team's reading and no other:
- * one reading waits on the computer, and another repo may have put its own team's in its place.
- * `setup` is the setup's own question, and `read` the one `read` asks.
+ * Keeps the Vercel team a question in this repo names, and how far its yes goes (`yes.mjs`). Its yes
+ * sends that team's reading and no other: one reading waits on the computer, and another repo may have
+ * put its own team's in its place. `setup` is the setup's own question, and `read` the one `read` asks.
  * @param {string} data @param {string} key @param {'setup' | 'read'} question @param {string | null} team
+ * @param {number} yes
  */
-export const askAbout = (data, key, question, team) =>
+export const askAbout = (data, key, question, team, yes) =>
   local.updatePanelFile(data, (file) => ({
     ...file,
-    asked: { ...file.asked, [key]: { ...file.asked[key], [question]: team } },
+    asked: { ...file.asked, [key]: { ...file.asked[key], [question]: { team, yes } } },
   }));
 
-/** That team's ID, or null when the question named none. @param {string} data @param {string} key @param {'setup' | 'read'} question @returns {string | null} */
-export const askedAbout = (data, key, question) => local.panelFile(data).asked[key]?.[question] ?? null;
+/**
+ * That team's ID, or null when the question named none, and how far its yes goes: 1 for a question from
+ * before yeses were numbered, kept as the team alone.
+ * @param {string} data @param {string} key @param {'setup' | 'read'} question
+ * @returns {{ team: string | null, yes: number }}
+ */
+export const askedAbout = (data, key, question) => {
+  const asked = local.panelFile(data).asked[key]?.[question] ?? null;
+  return local.isObject(asked) ? { team: asked.team ?? null, yes: asked.yes ?? 1 } : { team: asked, yes: 1 };
+};
 
 /** How surely a kind of evidence shows a service, surest first. @param {string} signal */
 const strength = (signal) => {
