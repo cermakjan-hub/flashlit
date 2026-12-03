@@ -1557,11 +1557,10 @@ test("shows the tokens the setup asks about, each with its proposed project and 
               line: 1,
               name: 'Flashlit CI',
               home: 'flashlit',
-              because: null,
               note: 'Deploys from CI',
               guess: true,
             },
-            { line: 2, name: 'old-script', home: 'whole team', because: null, note: null, guess: false },
+            { line: 2, name: 'old-script', home: 'whole team', note: null, guess: false },
           ],
         },
       ],
@@ -1570,7 +1569,7 @@ test("shows the tokens the setup asks about, each with its proposed project and 
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect(await ui.find({ type: 'Text', text: '→ flashlit' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: "· Deploys from CI (Claude's guess)" })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '· Deploys from CI (guess)' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: '→ whole team' })).toBeDefined();
   await ui.unmount();
 });

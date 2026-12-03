@@ -64,12 +64,18 @@ const done = (setup) =>
     Object.entries(setup?.steps ?? {}).filter(([, /** @type {any} */ each]) => each?.state === 'done'),
   );
 
-/** The setup is done: the steps that were done, shown a little longer. @param {string} data */
+/**
+ * The setup is done: the steps that were done, shown a little longer. True when one was under way.
+ * @param {string} data
+ */
 export function finish(data) {
+  let ended = false;
   local.updatePanelFile(data, (file) => {
     if (!file.setup || file.setup.finished) return file;
+    ended = true;
     return { ...file, setup: { ...file.setup, steps: done(file.setup), finished: new Date().toISOString() } };
   });
+  return ended;
 }
 
 /** No setup: connecting from the panel, or one cancelled. @param {string} data */
@@ -174,6 +180,7 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
     say,
     next: 'connect_cli',
     services: rows,
+    preview: foundList(rows),
     // Each service that connects through a CLI, asked about on its own (round 5).
     connectable: [
       {
@@ -187,7 +194,7 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
 
 /**
  * The one question before anything leaves (ADR 0081): what the scan sends, and the reading of each
- * service the person chose to connect, with the prompt's own table, drawn the same every time.
+ * service the person chose to connect, with the prompt's own preview, drawn the same every time.
  * @param {string} data @param {string} key
  */
 export function sendQuestion(data, key) {
@@ -215,19 +222,24 @@ export function sendQuestion(data, key) {
       ? `Share this repo's scan${which} and your Vercel team with Flashlit?`
       : `Share this repo's scan${which} with Flashlit?`,
     sends,
-    preview: [
-      '| Service | What it is | Where in the repo | How it joins |',
-      '| --- | --- | --- | --- |',
-      ...rows.map(
-        (row) =>
-          `| ${row.name} | ${row.kind} | ${row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said'} | ${row.joins === 'cli' ? (usesVercel ? 'through your CLI' : 'not connected') : 'a card of its own'} |`,
-      ),
-      '',
-      '**What is shared, on your yes:**',
-      ...sends.map((line) => `- ${line}`),
-    ].join('\n'),
+    preview: [foundList(rows), '', '**What is shared, on your yes:**', ...sends.map((line) => `- ${line}`)].join('\n'),
   };
 }
+
+/**
+ * What the scan found, a line a service, for a prompt's narrow preview: the one place a person reads it,
+ * as what a session says between two runs often isn't shown (round 8).
+ * @param {{ name: string, kind: string, file: string | null, line: number | null }[]} rows
+ */
+const foundList = (rows) =>
+  [
+    '**Found in this repo**',
+    ...rows.map((row) => {
+      const where = row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said';
+      return `- ${row.name} · ${row.kind} · ${where}`;
+    }),
+    ...(rows.length === 0 ? ['No services'] : []),
+  ].join('\n');
 
 /**
  * The person's answer about connecting a service's CLI: `connect` keeps it in what the send reads, and

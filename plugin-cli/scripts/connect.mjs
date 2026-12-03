@@ -19,6 +19,10 @@ const PENDING = 'reader-pairing.json';
 const FAILED = 'reader-pairing-error.json';
 const GRACE_MS = 2 * 60_000;
 
+/** Said before the setup opens the browser, so its window is no surprise (ADR 0088). */
+export const BROWSER_NEXT =
+  "Flashlit opens in your browser next: sign up or sign in with GitHub, then click Connect. Only this computer's name is sent.";
+
 const token = (/** @type {number} */ bytes) => randomBytes(bytes).toString('base64url');
 
 /** This computer's name, as the person sees it under API keys. */

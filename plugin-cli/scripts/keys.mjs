@@ -111,7 +111,7 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
   const file = local.panelFile(data);
   const sorted = keyLines(file.summaries.vercel, file.answers.vercel);
   if (!sorted || sorted.tokens.length === 0) return null;
-  // Claude's guessed notes, `--guess <line> "<note>"`, kept here by token so the prompt's table and the
+  // Claude's guessed notes, `--guess <line> "<note>"`, kept here by token so the prompt's list and the
   // panel show them before the person answers, and `keys save` saves them on that yes (round 4).
   const before = local.readJson(join(data, NUMBERS));
   /** @type {Record<string, string>} */
@@ -134,40 +134,36 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
     guesses,
   });
   const names = new Map(sorted.projects.map((project) => [project.id, project.name]));
-  const open = sorted.tokens.filter((token) => !token.home).length;
   const short = (/** @type {any} */ home) =>
     home === 'team'
       ? 'whole team'
       : home.projects.map((/** @type {string} */ id) => plain(names.get(id) ?? id)).join(', ');
-  const unsorted = sorted.tokens.filter((token) => !token.home);
-  // A row a token without a home, for the panel's tokens step and the prompt's table.
-  const rows = unsorted.map((token) => ({
-    line: token.line,
-    name: plain(token.name),
-    home: token.proposal ? short(token.proposal.home) : '?',
-    because: token.proposal ? because(token.proposal.reason) : null,
-    note: token.note ? plain(token.note, 100) : guesses[token.id] ? plain(guesses[token.id], 100) : null,
-    guess: !token.note && Boolean(guesses[token.id]),
-  }));
-  if (open > 0) step(data, 'tokens', 'now', 'Check the proposed projects in the chat', { rows });
+  // A row a token without a home, for the panel's tokens step and the prompt's preview. An earlier
+  // token's note comes with its home, so it is shown before the yes that saves it.
+  const rows = sorted.tokens
+    .filter((token) => !token.home)
+    .map((token) => {
+      const note = token.note ?? token.proposal?.note ?? null;
+      const said = note ?? guesses[token.id];
+      return {
+        line: token.line,
+        name: plain(token.name),
+        home: token.proposal ? short(token.proposal.home) : 'no project proposed',
+        note: said ? plain(said, 100) : null,
+        guess: Boolean(said && !note),
+      };
+    });
+  const open = rows.length > 0;
+  if (open) step(data, 'tokens', 'now', 'Check the proposed projects in the chat', { rows });
   return {
-    // The prompt's own table, drawn the same every time (round 4).
-    preview: [
-      '| # | API key | Vercel project | Why | Note |',
-      '| --- | --- | --- | --- | --- |',
-      ...rows.map(
-        (row) =>
-          `| ${String(row.line)} | ${row.name} | ${row.home} | ${row.because ?? ''} | ${row.note ? `${row.note}${row.guess ? " (Claude's guess)" : ''}` : ''} |`,
-      ),
-      '',
-      `The team's Vercel projects: ${sorted.projects.map((project) => `${String(project.number)} ${plain(project.name)}`).join(' · ')}`,
-      'To change a line, answer with Other, such as "2 = whole team" or "3 = 1,4".',
-    ].join('\n'),
-    say:
-      open > 0
-        ? `${String(open)} of the team's ${String(sorted.tokens.length)} API keys at Vercel, which it calls tokens, aren't matched yet. Each one's home is one or more of the team's Vercel projects, or the whole team.`
-        : `Each of the team's ${String(sorted.tokens.length)} API keys at Vercel, which it calls tokens, is matched to its home.`,
-    next: open > 0 ? 'confirm_keys' : 'keys_sorted',
+    // The prompt's own list, drawn the same every time (round 4).
+    ...(open ? { preview: keyList(rows) } : {}),
+    say: `API keys at Vercel, which it calls tokens: ${
+      open
+        ? `${String(rows.length)} of ${String(sorted.tokens.length)} not matched to a project yet.`
+        : `all ${String(sorted.tokens.length)} matched.`
+    }`,
+    next: open ? 'confirm_keys' : 'keys_sorted',
     tokens: sorted.tokens.map((token) => ({
       line: token.line,
       name: plain(token.name),
@@ -192,6 +188,27 @@ export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
 }
 
 /**
+ * The keys with no home, for a prompt's narrow preview (round 8): a short line a key, under the Vercel
+ * project proposed for it. What is the same for all of them is said once, below.
+ * @param {{ line: number, name: string, home: string, note: string | null, guess: boolean }[]} rows
+ */
+function keyList(rows) {
+  const noted = rows.filter((row) => row.note);
+  const guessed = noted.length > 0 && noted.every((row) => row.guess);
+  const groups = [...new Set(rows.map((row) => row.home))].map((home) => {
+    const lines = rows
+      .filter((row) => row.home === home)
+      .map((row) => {
+        const note = row.note ? ` · ${row.note}${row.guess && !guessed ? ' (guess)' : ''}` : '';
+        return `- **${String(row.line)}** ${row.name}${note}`;
+      });
+    return [`**${home}**`, ...lines, ''].join('\n');
+  });
+  const change = `To change one, answer with Other, such as "${String(rows.at(-1)?.line)} = whole team".`;
+  return [...groups, `${guessed ? "The notes are Claude's guesses. " : ''}${change}`].join('\n');
+}
+
+/**
  * What the setup's last step says once its question is answered; null when no key has a home.
  * @param {string} data
  */
@@ -207,10 +224,14 @@ export function matchedLine(data) {
  * `keys save`: what the person said, by the numbers `keys sort` gave, or by IDs after `--ids`, as the
  * panel names them. `all` saves every proposal; `3` saves line 3's; `3=team` makes it the whole team's;
  * `3=1,4` gives it projects 1 and 4. `--note 3 <text>` is the person's note on it; `--guess 3 <text>`
- * the session's, which the person said yes to. An empty text clears a note.
+ * the session's, which the person said yes to. An empty text clears a note. `none` is their no.
  * @param {string} data @param {local.Config | null} config @param {string} base @param {string[]} args @param {() => Promise<void>} keepView
  */
 export async function saveKeys(data, config, base, args, keepView) {
+  if (args[0] === 'none') {
+    await keepView();
+    return { say: 'Nothing was saved. The proposals stay in the panel.', next: 'done' };
+  }
   const organization = config?.organizations[0];
   const file = local.panelFile(data);
   const sorted = keyLines(file.summaries.vercel, file.answers.vercel);
@@ -302,16 +323,18 @@ export async function saveKeys(data, config, base, args, keepView) {
   );
   await keepView();
   const names = new Map(sorted.projects.map((project) => [project.id, project.name]));
-  const homes = all
-    .filter((choice) => choice.home)
-    .map((choice) => {
-      const token = live.get(String(choice.key));
-      return `${shown(token?.name)} to ${homeWords(choice.home, names)}`;
-    });
+  // The keys by their home, so it is said once.
+  /** @type {Map<string, string[]>} */
+  const homes = new Map();
+  for (const choice of all) {
+    if (!choice.home) continue;
+    const words = homeWords(choice.home, names);
+    homes.set(words, [...(homes.get(words) ?? []), shown(live.get(String(choice.key))?.name)]);
+  }
   const notes = all.filter((choice) => choice.note !== undefined).length;
   return {
     say: [
-      homes.length > 0 ? `Saved: ${list(homes)}.` : '',
+      ...[...homes].map(([words, keys]) => `Matched to ${words}: ${list(keys)}.`),
       notes > 0 ? `${notes === 1 ? 'One note' : `${String(notes)} notes`} saved.` : '',
     ]
       .filter(Boolean)

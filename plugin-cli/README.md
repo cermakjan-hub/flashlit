@@ -5,11 +5,12 @@ The Flashlit plugin for Claude Code, called Stackwarden before: it keeps track o
 Say "I want to use Flashlit" in a repo. Your Claude Code session asks you once to install this plugin, since a plugin changes Claude Code's setup, and then, on your computer:
 
 1. connects Claude to your Flashlit organization, once on this computer, for every Claude Code session on it: you approve it in your browser, signing up with GitHub if you're new, and the panel then shows the organization;
-2. on your OK, scans the repo for the services it uses, runs no CLI and sends nothing, and shows what it found as a table;
+2. on your OK, scans the repo for the services it uses, runs no CLI and sends nothing, and shows what it found beside the next question;
 3. asks you about connecting each provider it found that connects through a CLI, on its own, such as Vercel through your Vercel CLI; if you say yes, signs the CLI in when it needs to, and reads your Vercel team on this computer while you read the next question;
 4. asks you once to review and approve what is shared, naming what the scan and each provider you connected would send;
-5. on your yes, syncs your stack to Flashlit: sends the Vercel reading, if you connected it, and the repo's scan, and files the repo as a project, matched to its Vercel project, and names the domains found;
-6. proposes the projects each of the team's API keys (Vercel's tokens) belongs to, when any has none, and saves them on your yes.
+5. on your yes, syncs your stack to Flashlit: sends the Vercel reading, if you connected it, and the repo's scan, and files the repo as a project, matched to its Vercel project;
+6. proposes the projects each of the team's API keys (Vercel's tokens) belongs to, when any has none, and saves them on your yes;
+7. says what is in Flashlit now, and names the domains found.
 
 Each browser window is named in the chat before it opens, each question comes with buttons to answer it, and the panel shows the setup's steps, each checked when done, with what the scan found (ADR 0088, `scripts/setup.mjs`). A step your setup doesn't have, such as API keys without a provider connected, is left out. Before Claude is connected on this computer, the panel shows the same steps still to come, and one button that puts "Set up Flashlit here" in the chat: the setup runs in the chat, and the panel's own controls come once it is done.
 
@@ -19,7 +20,7 @@ A panel beside the chat shows your Flashlit organization, as the dashboard does:
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 307 KB, roughly 75k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 308 KB, roughly 75k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel account through the Vercel CLI you installed and signed in to yourself. Nothing about your repo or your Vercel account goes to Flashlit before you say yes in the chat, or, for what a newer version adds, in the panel or the chat. Connecting Claude, which comes first, sends this computer's name.
 

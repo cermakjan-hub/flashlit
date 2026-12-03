@@ -182,7 +182,6 @@ interface TokenRow {
   line: number;
   name: string;
   home: string;
-  because: string | null;
   note: string | null;
   guess: boolean;
 }
@@ -1023,7 +1022,7 @@ export const register: Register = (on) => {
               <Text dimColor>{String(row.line)}</Text>
               <Text weight="semibold">{row.name}</Text>
               <Text dimColor>→ {row.home}</Text>
-              {row.note ? <Text dimColor>· {row.guess ? `${row.note} (Claude's guess)` : row.note}</Text> : null}
+              {row.note ? <Text dimColor>· {row.guess ? `${row.note} (guess)` : row.note}</Text> : null}
             </Box>
           ) : (
             <Box key={`found-${String(index)}`} flexDirection="row" gap={1} flexWrap="wrap">

@@ -41,7 +41,7 @@ import { fileURLToPath } from 'node:url';
 
 import { findOnPath } from './cli.mjs';
 import { cliStep, installStep, loginStep, plainTeams, signInHere } from './cli-steps.mjs';
-import { cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
+import { BROWSER_NEXT, cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
 import { foundDomains } from './domains.mjs';
 import { chooseKeys, matchedLine, saveKeys, sortQuestion } from './keys.mjs';
@@ -279,16 +279,15 @@ async function main(data) {
   /** The setup's last step: one question about the team's tokens, when any has no home (ADR 0084). */
   const thenKeys = (/** @type {string} */ say) => {
     const question = sortQuestion(data);
-    const found = usesVercel() ? domains : {};
     if (question?.next !== 'confirm_keys') {
       // Every key had its home already; with no key, or no provider connected, the step is left out.
       const matched = usesVercel() ? matchedLine(data) : null;
       if (matched) step(data, 'tokens', 'done', matched);
       finishSetup(data);
-      return answer(say, 'done', found);
+      return answer(say, 'done', usesVercel() ? domains : {});
     }
-    // `sortQuestion` set the panel's tokens step, with a row a token.
-    return print({ ...question, say: `${say}\n${question.say}`, ...found });
+    // `sortQuestion` set the panel's tokens step, with a row a token. The domains come last (`keys save`).
+    return print({ ...question, say: `${say}\n${question.say}` });
   };
 
   // Connected: the panel shows the organization, and the scan waits for the person's OK, so it is a
@@ -306,7 +305,7 @@ async function main(data) {
       // Connecting comes first, so the panel shows the organization before anything else happens.
       if (organization) return connectedThenScan(` ${STEPS_SHOWN}`);
       step(data, 'connect', 'now', 'Approve the connection in your browser, which Claude opens next', { begin: true });
-      return print({ ...OFFLINE, say: `${OFFLINE.say} ${STEPS_SHOWN}` });
+      return print({ ...OFFLINE, say: `${OFFLINE.say} ${BROWSER_NEXT} ${STEPS_SHOWN}` });
     case 'scan':
       return print(scanHere());
     case 'status': {
@@ -569,9 +568,9 @@ async function main(data) {
         const saved = await saveKeys(data, config, base, rest.slice(1), keepView);
         // The tokens' answer is the setup's last step, when one runs.
         if (saved.next === 'done') {
-          const matched = matchedLine(data);
+          const matched = rest[1] === 'none' ? null : matchedLine(data);
           if (matched) step(data, 'tokens', 'done', matched);
-          finishSetup(data);
+          if (finishSetup(data)) return print({ ...saved, ...domains });
         }
         return print(saved);
       }
