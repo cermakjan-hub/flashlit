@@ -1,14 +1,15 @@
 // @ts-check
 // Recognizes the services a repo uses from what `scan.mjs` found, by the catalog in `catalog.json`:
-// a package, an env var name, a config file, a Docker image, an address it calls, a linked project ID
-// or the Git remote. Each finding keeps its evidence (file, line, and the name that matched) and the
-// env var names it uses, never a value. Text shaped like a key is left out.
+// a package, an env var name, a config file, an address it calls, a linked project ID or the Git
+// remote. A database engine, such as PostgreSQL, is a technology and not in it (ADR 0093). Each finding
+// keeps its evidence (file, line, and the name that matched) and the env var names it uses, never a
+// value. Text shaped like a key is left out.
 
 import { CATALOG, isFileAt, pypi, scanRepo } from './scan.mjs';
 import { looksSecret } from './flashlit.mjs';
 
 // Raised when what counts as a service changes: Flashlit keeps it with each scan.
-export const SCANNER_VERSION = 'simple-0.7.0';
+export const SCANNER_VERSION = 'simple-0.8.0';
 const MAX_EVIDENCE = 50;
 const MAX_USES = 50;
 
@@ -43,8 +44,6 @@ function matches(rule, found) {
       );
     case 'config_file':
       return (rule.configFiles ?? []).some((/** @type {string} */ file) => isFileAt(found.path, file));
-    case 'image':
-      return (rule.images ?? []).includes(found.detail);
     case 'host_reference':
       return (rule.hosts ?? []).includes(found.detail);
     default:

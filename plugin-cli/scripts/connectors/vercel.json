@@ -13,7 +13,7 @@
   "always": ["--non-interactive"],
   "team": "team_",
   "accounts": { "list": "teams", "personal": "user" },
-  "sends": "with their deploys, domains, visitors, usage and costs, and the tokens' names, scopes and dates",
+  "sends": "with their deploys, domains, visitors, usage and costs, and its API keys (Vercel calls them tokens): their names, scopes and dates, never their values",
   "yes": 2,
   "more": {
     "2": {

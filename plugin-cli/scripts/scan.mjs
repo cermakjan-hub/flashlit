@@ -1,10 +1,10 @@
 // @ts-check
 // Reads the repo on this computer for what it names: its packages (package.json, requirements.txt,
-// pyproject.toml, Pipfile), the env var names its code and `.env.example` use, its Docker images,
-// the addresses its code calls, its config files, linked project IDs, and its Git remote and commit.
-// A test, an example or a comment only mentions a service, so it is left out (ADR 0093). It never
-// opens a `.env` file, a key, a certificate or a credentials file, and never keeps a value: only
-// names, paths and line numbers. It changes nothing and sends nothing.
+// pyproject.toml, Pipfile), the env var names its code and `.env.example` use, the addresses its code
+// calls, its config files, linked project IDs, and its Git remote and commit. A test, an example or a
+// comment only mentions a service, so it is left out (ADR 0093). It never opens a `.env` file, a key,
+// a certificate or a credentials file, and never keeps a value: only names, paths and line numbers.
+// It changes nothing and sends nothing.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -160,9 +160,6 @@ const lineOf = (/** @type {string} */ text, /** @type {string} */ needle) => {
   const at = text.indexOf(needle);
   return at === -1 ? null : text.slice(0, at).split('\n').length;
 };
-const isDockerfile = (/** @type {string} */ name) =>
-  name === 'Dockerfile' || name.startsWith('Dockerfile.') || name.endsWith('.Dockerfile');
-const isCompose = (/** @type {string} */ name) => /^(?:docker-)?compose\.ya?ml$/.test(name);
 const LINKED_FILES = CATALOG.flatMap((rule) =>
   (rule.linkedIds ?? []).map((/** @type {any} */ source) => String(source.file)),
 );
@@ -232,17 +229,6 @@ function packagesIn(name, text) {
     });
   }
   return found;
-}
-
-/** A Docker image as the catalog names it: no registry, tag, digest or `library/`. @param {string} reference */
-export function normalizeImage(reference) {
-  const parts = (reference.split('@')[0] ?? '').split('/');
-  if (parts.length > 1 && /[.:]|^localhost$/.test(parts[0] ?? '')) parts.shift();
-  const last = (parts.pop() ?? '').split(':')[0];
-  return [...parts, last]
-    .join('/')
-    .replace(/^library\//, '')
-    .toLowerCase();
 }
 
 /** A Git remote as `host/owner/repo`, lowercased, without credentials, or null. @param {string} url */
@@ -329,7 +315,7 @@ export function scanRepo(root) {
     const template = TEMPLATES.has(name.toLowerCase());
     const source = SOURCE.test(name) && !name.endsWith('.min.js');
     const linkedFile = LINKED_FILES.some((file) => isFileAt(path, file));
-    if (!manifest && !template && !source && !linkedFile && !isDockerfile(name) && !isCompose(name)) continue;
+    if (!manifest && !template && !source && !linkedFile) continue;
     let text;
     try {
       if (statSync(join(root, path)).size > MAX_BYTES) continue;
@@ -360,13 +346,6 @@ export function scanRepo(root) {
         for (const match of line.matchAll(CALLED))
           if (match[1]) signals.push({ signal: 'host_reference', path, line: index + 1, detail: match[1] });
       }
-      const image = isDockerfile(name)
-        ? /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/i.exec(line)?.[1]
-        : isCompose(name)
-          ? /^\s*image:\s*["']?([^"'\s#]+)/.exec(line)?.[1]
-          : undefined;
-      if (image && !image.includes('$') && image !== 'scratch')
-        signals.push({ signal: 'image', path, line: index + 1, detail: normalizeImage(image) });
     });
     if (linkedFile) {
       /** @type {unknown} */

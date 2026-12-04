@@ -209,15 +209,35 @@ function keyList(rows) {
 }
 
 /**
- * What the setup's last step says once its question is answered; null when no key has a home.
- * @param {string} data
+ * The setup's end for the API keys: checks the panel's step off, but not on a no to matching them, and
+ * says this project's keys for the last message, so keys matched before this setup, which nothing asks
+ * about, are named too. '' before a reading gave homes.
+ * @param {string} data @param {string[]} ids the project's Vercel projects @param {boolean} refused
  */
-export function matchedLine(data) {
+export function keysFound(data, ids, refused) {
   const file = local.panelFile(data);
-  const tokens = keyLines(file.summaries.vercel, file.answers.vercel)?.tokens ?? [];
+  const tokens = keyLines(file.summaries.vercel, file.answers.vercel)?.tokens;
+  if (!tokens) return '';
+  const own = tokens.filter(
+    ({ home }) => home !== null && home !== 'team' && home.projects.some((id) => ids.includes(id)),
+  );
   const left = tokens.filter((token) => !token.home).length;
-  if (left === tokens.length) return null;
-  return `API keys are matched to projects${left > 0 ? `, except ${String(left)}` : ''}`;
+  const team = tokens.filter(({ home }) => home === 'team').length;
+  const matched =
+    own.length > 0 ? `API keys of this project: ${String(own.length)}` : 'API keys are matched to projects';
+  if (tokens.length === 0) {
+    step(data, 'tokens', 'done', 'No API keys at Vercel');
+    return 'Vercel has no API keys, which it calls tokens, for your team.';
+  }
+  if (!refused && left < tokens.length)
+    step(data, 'tokens', 'done', `${matched}${left > 0 ? `, not matched: ${String(left)}` : ''}`);
+  return [
+    own.length > 0
+      ? `This project's API keys at Vercel, which it calls tokens: ${list(own.map((token) => shown(token.name)))}.`
+      : `None of the ${String(tokens.length)} API keys at Vercel, which it calls tokens, is this project's own.`,
+    ...(team > 0 ? [`For the whole team: ${String(team)}.`] : []),
+    ...(left > 0 ? [`Not matched yet: ${String(left)}.`] : []),
+  ].join(' ');
 }
 
 /**

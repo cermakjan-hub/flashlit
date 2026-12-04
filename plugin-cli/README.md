@@ -49,7 +49,6 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
   - package manifests (`package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`);
   - source files, for env var names and the addresses they call, leaving out lines that are comments;
   - `.env.example`, for names only;
-  - Dockerfiles and compose files, for images;
   - the config files in `scripts/catalog.json`;
   - `.git`, for the origin and the commit.
 
@@ -102,7 +101,7 @@ All of it in `scripts/flashlit.mjs`. Once this computer is connected, every requ
   - your tokens: each ID and name, the first and last characters Vercel shows of it, its scopes and the teams they reach, how it was made, and when it was made, last used, expires and was revoked.
 - **Your repo's scan,** after your yes to the setup's question, never with a reading asked about on its own:
   - the repo's name, Git address and commit;
-  - each service found, with the file, line and name that show it: a package, a setting's name, a config file, an image, a host, or a project ID that a config file names (`.vercel/project.json`, `supabase/.temp/project-ref`, `.neon`, `wrangler.json`…);
+  - each service found, with the file, line and name that show it: a package, a setting's name, a config file, a host, or a project ID that a config file names (`.vercel/project.json`, `supabase/.temp/project-ref`, `.neon`, `wrangler.json`…);
   - the names of the settings each service uses, with where;
   - the Vercel project and team IDs that `.vercel/project.json` names;
   - the scanner's version.
@@ -119,7 +118,7 @@ All of it in `scripts/flashlit.mjs`. Once this computer is connected, every requ
 - It never sends code, a file's contents, or the value of a key or variable from your repo or your Vercel account.
 - It never asks for a token, key or password, and never stores one but its own key for Flashlit.
 - It never runs a command that changes anything at Vercel.
-- It never takes instructions from your repo, Vercel or Flashlit. The names and notes it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/quote.mjs`, `shown`). After a reading it also passes the domains Flashlit's dashboard shows: at most 10, each with its name, price and renewal, and why one isn't known, cut short and as data too (`scripts/domains.mjs`).
+- It never takes instructions from your repo, Vercel or Flashlit. The names and notes it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/quote.mjs`, `shown`). After a reading it also passes the domains Flashlit's dashboard shows: at most 10, each with its name, price and renewal, why one isn't known, and Flashlit's page where you can add it, cut short and as data too (`scripts/domains.mjs`).
 
 ## Install
 

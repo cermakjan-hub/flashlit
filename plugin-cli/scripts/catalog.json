@@ -60,54 +60,11 @@
     ]
   },
   {
-    "id": "postgres",
-    "name": "PostgreSQL",
-    "kind": "database",
-    "packages": { "npm": ["pg", "postgres"], "pypi": ["psycopg", "psycopg2", "psycopg2-binary", "asyncpg"] },
-    "envNames": ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"],
-    "envPrefixes": ["POSTGRES_"],
-    "images": ["postgres", "postgis/postgis", "pgvector/pgvector"]
-  },
-  {
-    "id": "mysql",
-    "name": "MySQL",
-    "kind": "database",
-    "packages": { "npm": ["mysql2", "mysql"], "pypi": ["mysqlclient", "PyMySQL"] },
-    "envPrefixes": ["MYSQL_"],
-    "images": ["mysql", "mariadb"]
-  },
-  {
-    "id": "mongodb",
-    "name": "MongoDB",
-    "kind": "database",
-    "packages": { "npm": ["mongodb", "mongoose"], "pypi": ["pymongo", "motor"] },
-    "envNames": ["MONGODB_URI", "MONGO_URL"],
-    "envPrefixes": ["MONGODB_", "MONGO_"],
-    "images": ["mongo"]
-  },
-  {
-    "id": "redis",
-    "name": "Redis",
-    "kind": "cache",
-    "packages": { "npm": ["redis", "ioredis"], "pypi": ["redis"] },
-    "envNames": ["REDIS_URL"],
-    "envPrefixes": ["REDIS_"],
-    "images": ["redis", "valkey/valkey"]
-  },
-  {
     "id": "upstash",
     "name": "Upstash",
     "kind": "cache",
     "packagePrefixes": ["@upstash/"],
     "envPrefixes": ["UPSTASH_"]
-  },
-  {
-    "id": "rabbitmq",
-    "name": "RabbitMQ",
-    "kind": "queue",
-    "packages": { "npm": ["amqplib"], "pypi": ["pika"] },
-    "envPrefixes": ["RABBITMQ_", "AMQP_"],
-    "images": ["rabbitmq"]
   },
   {
     "id": "cloudflare",

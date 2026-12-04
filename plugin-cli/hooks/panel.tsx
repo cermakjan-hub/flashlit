@@ -84,6 +84,8 @@ interface ViewCard {
   note?: string | null;
   /** The page where the person manages a domain, whichever of its fields they chose. */
   manage?: { label: string; href: string } | null;
+  /** Flashlit's page where the person adds what couldn't be found of a domain. */
+  add?: { label: string; href: string } | null;
   vercel: { account: string; project: string } | null;
 }
 type Color = 'blue' | 'orange' | 'aqua' | 'yellow' | 'magenta' | 'green' | 'violet' | 'red';
@@ -1635,7 +1637,9 @@ export const register: Register = (on) => {
                   each.id === 'plan' || each.id === 'price' ? planOf(each.value, card) : valueOf(each.value, card),
                 ),
               )}
-          {card.manage ? <Link href={card.manage.href} label={`${card.manage.label} ↗`} /> : null}
+          {[card.add, card.manage].map((page) =>
+            page ? <Link key={page.href} href={page.href} label={`${page.label} ↗`} /> : null,
+          )}
           {/* Where it came from, as the dashboard's badge, unless a field says it already. */}
           {shown.some((each) => each.id === 'source') && !card.notSeenInLatestScan ? null : (
             <Box flexDirection="row" gap={1}>

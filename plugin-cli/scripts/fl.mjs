@@ -44,7 +44,7 @@ import { cliStep, installStep, loginStep, plainTeams, signInHere } from './cli-s
 import { BROWSER_NEXT, cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
 import { foundDomains } from './domains.mjs';
-import { chooseKeys, matchedLine, saveKeys, sortQuestion } from './keys.mjs';
+import { chooseKeys, keysFound, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelAnswer, repoAt, repoKey } from './panel-data.mjs';
 import {
@@ -249,43 +249,29 @@ async function main(data) {
   };
 
   /** The domains this run's view holds, for the answer; nothing until one came (`domains.mjs`). */
-  let domains = {};
+  let domains = /** @type {ReturnType<typeof foundDomains>} */ ({});
   const keepView = async () => {
     if (!organization) return;
     try {
       const view = await flashlit.getView(base, organization.key);
       local.updatePanelFile(data, (file) => ({ ...file, view }));
-      domains = foundDomains(local.panelFile(data), view, place);
+      domains = foundDomains(local.panelFile(data), view, place, base);
     } catch {
       // The panel shows what it had.
     }
   };
 
-  /**
-   * Marks the Vercel projects a send or a pick just put in a Flashlit project, in what this computer
-   * keeps of the reading's answer, which came before the scan made the project.
-   * @param {string[]} ids @param {{ name: string, url: string }} project
-   */
-  const markFiled = (ids, project) =>
-    local.updatePanelFile(data, (file) => {
-      const kept = file.answers.vercel;
-      if (!kept?.resources) return file;
-      const resources = kept.resources.map((/** @type {any} */ each) =>
-        ids.includes(String(each.externalId)) ? { ...each, project: { name: project.name, url: project.url } } : each,
-      );
-      return { ...file, answers: { ...file.answers, vercel: { ...kept, resources } } };
-    });
+  /** The setup's end: this project's keys and the domains, also where nothing was asked about them. */
+  const ended = (/** @type {string} */ say, reads = usesVercel(), refused = false) => {
+    const keys = reads ? keysFound(data, filedRepo(local.panelFile(data), place)?.vercel ?? [], refused) : '';
+    finishSetup(data);
+    return answer([say, keys].filter(Boolean).join('\n'), 'done', reads ? domains : {});
+  };
 
   /** The setup's last step: one question about the team's tokens, when any has no home (ADR 0084). */
   const thenKeys = (/** @type {string} */ say) => {
     const question = sortQuestion(data);
-    if (question?.next !== 'confirm_keys') {
-      // Every key had its home already; with no key, or no provider connected, the step is left out.
-      const matched = usesVercel() ? matchedLine(data) : null;
-      if (matched) step(data, 'tokens', 'done', matched);
-      finishSetup(data);
-      return answer(say, 'done', usesVercel() ? domains : {});
-    }
+    if (question?.next !== 'confirm_keys') return ended(say);
     // `sortQuestion` set the panel's tokens step, with a row a token. The domains come last (`keys save`).
     return print({ ...question, say: `${say}\n${question.say}` });
   };
@@ -505,15 +491,19 @@ async function main(data) {
           },
         },
       }));
-      markFiled(ids, filed.project);
+      local.markFiled(data, ids, filed.project);
       await keepView();
       const project = `${shown(filed.project.name)} is now a project in Flashlit: ${filed.project.url}`;
       const matched =
         filed.vercel.length > 0
           ? ` Matched to your Vercel project ${list(filed.vercel.map((/** @type {any} */ each) => shown(each.name)))} by its Git address.`
           : '';
-      const sent = vercelSent ? ` ${vercelSent}` : '';
-      step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit`);
+      const found =
+        report.findings.length > 0 ? ` Services found: ${list(report.findings.map(({ name }) => name))}.` : '';
+      const sent = `${vercelSent ? ` ${vercelSent}` : ''}${found}`;
+      const here = reads ? (domains.domains ?? []).filter((domain) => domain.here).map(({ name }) => name) : [];
+      const withIts = here.length > 0 ? `, with ${list(here)}` : '';
+      step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit${withIts}`);
       if (
         reads &&
         filed.vercel.length === 0 &&
@@ -552,7 +542,7 @@ async function main(data) {
           [key]: { ...filed, vercel: [...new Set([...filed.vercel, linked.linked.externalId])] },
         },
       }));
-      markFiled([String(linked.linked.externalId)], linked.project);
+      local.markFiled(data, [String(linked.linked.externalId)], linked.project);
       await keepView();
       return thenKeys(
         `I matched ${shown(linked.project.name)} to your Vercel project ${shown(linked.linked.name)}: ${linked.project.url}`,
@@ -567,12 +557,9 @@ async function main(data) {
       {
         const saved = await saveKeys(data, config, base, rest.slice(1), keepView);
         // The tokens' answer is the setup's last step, when one runs.
-        if (saved.next === 'done') {
-          const matched = rest[1] === 'none' ? null : matchedLine(data);
-          if (matched) step(data, 'tokens', 'done', matched);
-          if (finishSetup(data)) return print({ ...saved, ...domains });
-        }
-        return print(saved);
+        const { setup } = local.panelFile(data);
+        const ends = saved.next === 'done' && setup && !setup.finished;
+        return ends ? ended(saved.say, true, rest[1] === 'none') : print(saved);
       }
     case 'view':
       if (!organization) return print(OFFLINE);

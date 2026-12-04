@@ -149,6 +149,21 @@ export function updatePanelFile(folder, change) {
   writeJson(join(folder, 'panel-summary.json'), change(panelFile(folder)));
 }
 
+/**
+ * Marks the Vercel projects a send or a pick just put in a Flashlit project, in what this computer
+ * keeps of the reading's answer, which came before the scan made the project.
+ * @param {string} folder @param {string[]} ids @param {{ name: string, url: string }} project
+ */
+export const markFiled = (folder, ids, project) =>
+  updatePanelFile(folder, (file) => {
+    const kept = file.answers.vercel;
+    if (!kept?.resources) return file;
+    const resources = kept.resources.map((/** @type {any} */ each) =>
+      ids.includes(String(each.externalId)) ? { ...each, project: { name: project.name, url: project.url } } : each,
+    );
+    return { ...file, answers: { ...file.answers, vercel: { ...kept, resources } } };
+  });
+
 /** @param {string} folder @param {string} remote */
 export function noVercelFor(folder, remote) {
   const choices = readJson(join(folder, 'repo-choices.json'));

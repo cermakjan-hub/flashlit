@@ -693,6 +693,18 @@ for (const manage of [null, undefined]) {
   });
 }
 
+test('links to where the person adds what could not be found of a domain, before where it is managed', async ($, on) => {
+  const add = { label: 'Add its details', href: 'https://flashlit.example/projects/p?card=d' };
+  engine(on, [], withDomain(1, { add }));
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    const links = await ui.findAll({ type: 'Link', text: /^(Add its details|Manage at Vercel) ↗$/ });
+    expect(links.map((link) => link.props.href)).toEqual([add.href, 'https://vercel.example/domains']);
+    await ui.unmount();
+  }
+});
+
 const RENEWS = { id: 'renews', label: 'Renews' };
 const STATUS = { id: 'status', label: 'Status' };
 
