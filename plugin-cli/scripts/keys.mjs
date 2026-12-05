@@ -212,9 +212,12 @@ function keyList(rows) {
  * The setup's end for the API keys: checks the panel's step off, but not on a no to matching them, and
  * says this project's keys for the last message, so keys matched before this setup, which nothing asks
  * about, are named too. '' before a reading gave homes.
- * @param {string} data @param {string[]} ids the project's Vercel projects @param {boolean} refused
+ * @param {string} data @param {any} repo the repo as it was filed, with its linked Vercel projects
+ * @param {boolean} refused
  */
-export function keysFound(data, ids, refused) {
+export function keysFound(data, repo, refused) {
+  /** @type {string[]} */
+  const ids = repo?.linked?.vercel ?? [];
   const file = local.panelFile(data);
   const tokens = keyLines(file.summaries.vercel, file.answers.vercel)?.tokens;
   if (!tokens) return '';

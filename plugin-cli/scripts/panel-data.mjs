@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { because, keyLines } from './keys.mjs';
 import * as local from './local.mjs';
 import { ACTING, STALE_DAYS, urgent } from './problems.mjs';
-import { recipe } from './read.mjs';
+import { hasRecipe, recipe, recipeIds } from './recipe.mjs';
 import { gitOf } from './scan.mjs';
 import { setupView, toCome } from './setup.mjs';
 import { moreToAsk } from './yes.mjs';
@@ -36,26 +36,63 @@ export function filedRepo(file, place) {
   );
 }
 
+/** Each status, the one the person acts on first first; a quiet failure just before what is connected. */
+const FIRST = ['not_connected', 'signed_out', 'failed', 'no_cli', 'waiting', 'not_read', 'quiet', 'connected'];
+
+/**
+ * The providers the panel speaks of: each read, kept or chosen on this computer, else the ones this
+ * repo's scan found, else Vercel, which a computer that read none yet is told about.
+ * @param {Record<string, any>} file @param {string} data @param {{ root: string, remote: string | null }} place
+ */
+function inUse(file, data, place) {
+  const ids = recipeIds();
+  const runs = local.state(data).providers;
+  const chosen = (/** @type {string} */ id) => Object.values(file.scanned).some((scan) => scan?.connect?.[id]);
+  const kept = (/** @type {string} */ id) => existsSync(join(data, local.readingFiles(id).kept));
+  const used = ids.filter((id) => runs[id]?.sentAt || file.rounds[id] || kept(id) || chosen(id));
+  if (used.length > 0) return used;
+  const found = /** @type {unknown[]} */ (file.scanned[repoKey(place)]?.connectable ?? []).filter(hasRecipe);
+  return found.length > 0 ? found : ['vercel'];
+}
+
 /**
  * What the panel shows of this computer: its status, the setup, the repo it stands in, the Vercel team
- * and the dashboard's last view.
- * @param {{ data: string, organization: { name?: string | null } | null, hasCli: boolean,
+ * and the dashboard's last view. `clis`: whether each recipe's CLI is on this computer, by its ID.
+ * The status is of the provider the person acts on first, with the names of every one it speaks of.
+ * @param {{ data: string, organization: { name?: string | null } | null, clis: Record<string, boolean>,
  *   place: { root: string, remote: string | null } }} here
  */
-export function panelAnswer({ data, organization, hasCli, place }) {
+export function panelAnswer({ data, organization, clis, place }) {
   const file = local.panelFile(data);
   const summary = file.summaries.vercel ?? null;
   const filed = filedRepo(file, place);
-  return {
-    status: panelStatus({
+  const runs = local.state(data).providers;
+  const statuses = inUse(file, data, place).map((id) => {
+    const found = recipe(id);
+    const name = String(found.name);
+    const status = panelStatus({
       connected: organization !== null,
-      hasCli,
-      last: file.rounds.vercel,
-      summary,
-      waiting: existsSync(join(data, 'reading.json')),
-      sentAt: local.state(data).providers.vercel?.sentAt ?? null,
-      more: moreToAsk(data, recipe('vercel'))?.question ?? null,
-    }),
+      hasCli: clis[id] ?? false,
+      last: file.rounds[id],
+      summary: file.summaries[id] ?? null,
+      waiting: existsSync(join(data, local.readingFiles(id).kept)),
+      sentAt: runs[id]?.sentAt ?? null,
+      more: moreToAsk(data, found)?.question ?? null,
+      name,
+    });
+    return { ...status, provider: id, name };
+  });
+  const rank = (/** @type {{ state: string, quiet?: boolean }} */ status) =>
+    FIRST.indexOf(status.quiet ? 'quiet' : status.state);
+  const [first] = [...statuses].sort((a, b) => rank(a) - rank(b));
+  return {
+    status: { ...first, names: statuses.map((each) => each.name) },
+    // The providers Flashlit connects from this computer, each with a recipe in `scripts/connectors`,
+    // and the account of each it last sent.
+    connects: recipeIds().map((id) => ({ id, name: String(recipe(id).name) })),
+    accounts: Object.fromEntries(
+      recipeIds().flatMap((id) => (file.answers[id]?.account ? [[id, String(file.answers[id].account)]] : [])),
+    ),
     organization: organization?.name ?? null,
     // The setup's steps while it runs, and a little after (ADR 0088, `setup.mjs`); on a computer not
     // yet connected, the steps the chat will take (round 6).
@@ -89,9 +126,10 @@ export function panelAnswer({ data, organization, hasCli, place }) {
  *
  * A reading that failed is a warning when the person can act on it, or nothing has arrived for
  * `STALE_DAYS`; otherwise it is `quiet`, a line under the data, since the next reading tries again
- * (ADR 0083). A round from before classes counts as Flashlit's.
+ * (ADR 0083). A round from before classes counts as Flashlit's. `name`: the provider's, as its recipe
+ * gives it.
  * @param {{ connected: boolean, hasCli: boolean, last: any, summary: any, waiting?: boolean,
- *   sentAt?: string | null, more?: string | null, now?: number }} input
+ *   sentAt?: string | null, more?: string | null, now?: number, name?: string }} input
  */
 export function panelStatus({
   connected,
@@ -102,12 +140,14 @@ export function panelStatus({
   sentAt = null,
   more = null,
   now = Date.now(),
+  name = 'Vercel',
 }) {
   const readAt = summary?.readAt ?? null;
   if (!connected)
     return { state: 'not_connected', action: 'connect', text: "Claude isn't connected to Flashlit", readAt };
-  if (!hasCli) return { state: 'no_cli', action: 'set_up', text: 'No Vercel CLI on this computer', readAt };
-  if (last?.signedOut) return { state: 'signed_out', action: 'sign_in', text: 'Your Vercel CLI is signed out', readAt };
+  if (!hasCli) return { state: 'no_cli', action: 'set_up', text: `No ${name} CLI on this computer`, readAt };
+  if (last?.signedOut)
+    return { state: 'signed_out', action: 'sign_in', text: `Your ${name} CLI is signed out`, readAt };
   if (last && last.outcome !== 'sent') {
     const message = String(last.message);
     const problem = { class: typeof last.class === 'string' ? last.class : 'on_us' };
@@ -125,15 +165,15 @@ export function panelStatus({
       readAt,
     };
   }
-  if (summary) return { state: 'connected', action: 'refresh', text: 'Vercel connected', readAt, more };
+  if (summary) return { state: 'connected', action: 'refresh', text: `${name} connected`, readAt, more };
   return waiting
     ? {
         state: 'waiting',
         action: 'refresh',
-        text: 'Vercel is read here, and shared with Flashlit once you approve it in the chat',
+        text: `${name} is read here, and shared with Flashlit once you approve it in the chat`,
         readAt,
       }
-    : { state: 'not_read', action: 'refresh', text: 'Vercel not read yet', readAt };
+    : { state: 'not_read', action: 'refresh', text: `${name} not read yet`, readAt };
 }
 
 /**
@@ -148,7 +188,7 @@ export function teamView(summary, answer, repo, remote) {
       resource,
     ]),
   );
-  const filed = new Set(repo?.vercel ?? []);
+  const filed = new Set(repo?.linked?.vercel ?? []);
   const projects = summary.projects.map((/** @type {any} */ project) => {
     const resource = known.get(project.id);
     const flashlit = resource?.project ?? null;

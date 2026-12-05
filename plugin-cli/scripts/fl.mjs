@@ -2,31 +2,33 @@
 // The commands the setup skill and the panel run. Each prints one JSON object: `say`, what Claude
 // tells the person, and `next`, what it does next. It never prints a key or a value. Of what a CLI or
 // Flashlit answered, it prints only names, cut short and quoted (`plain`, `shown`), counts,
-// Flashlit's own links, and a sign-in's address and code.
+// Flashlit's own links, and a sign-in's address and code. A provider is named by its recipe's ID
+// (`connectors/<id>.json`); reading and sending one is `provider.mjs`.
 //
-// The setup goes: connect, scan, one question, then each service the scan found (ADR 0088).
+// The setup goes: connect, scan, a question about each provider found, one question, then each
+// service the scan found (ADR 0088).
 //   start [dir]              where the setup begins: connect when this computer isn't; once it is, the
 //                            scan waits for the person's OK (next: scan)
 //   scan [dir]               scan the repo here, and say what it found; runs no CLI, sends nothing
-//   status [dir] --connect vercel | --skip vercel   the person's answer about connecting Vercel's CLI:
-//                            set it up, sign it in and wait for it, or choose a team; then read it in
-//                            the background and ask the one question that sends; --vercel when they
-//                            say the app runs on Vercel, which scans again
-//   install | login [wait]   how to install the Vercel CLI; its own sign-in, in the browser
+//   status [dir] --connect <id> | --skip <id>   the person's answer about connecting a provider's CLI:
+//                            set it up, sign it in and wait for it, or choose an account; then read it
+//                            in the background and ask about the next provider, or the one question
+//                            that sends; --said <id> when they say the app runs on it, which scans again
+//   install [id] | login [id] [wait]   how to install a provider's CLI; its own sign-in, in the browser
 //   connect [--wait secs | wait [secs] | cancel]  connect this computer to Flashlit, in the browser,
 //                            then ask to scan; --wait waits in the same run; cancel stops it
-//   team <id>                the Vercel team to read, when the CLI sees several
-//   read [dir] [--keep] [--more yes|no|ask]  read Vercel here; send it only once the person has said yes
-//                            to a first send, and never with --keep. Before that yes, the recipe's `later`
-//                            steps go on in the background (`read --later`), and `send` waits for them;
-//                            --more is their answer about what a newer recipe reads, or asks them again
-//                            (yes.mjs)
-//   send [dir] [--reading]   on the person's yes: read Vercel when they chose to connect it here, and
+//   account <id> <account>   the account of a provider to read, when its CLI sees several
+//   read [dir] [--provider <id>[,<id>…]] [--keep] [--more yes|no|ask]  read each provider connected
+//                            here; send it only once the person has said yes to a first send, and never
+//                            with --keep. Before that yes, the recipe's `later` steps go on in the
+//                            background (`read --later`), and `send` waits for them; --more is their
+//                            answer about what a newer recipe reads, or asks them again (yes.mjs)
+//   send [dir] [--reading]   on the person's yes: read each provider they chose to connect here, and
 //                            send that with the repo's scan; --reading sends what `read` kept, alone
 //   setup clear              the panel's ✕ on a setup, a press elsewhere after one, or the person's no
 //   repo skip [dir]          the panel's "Not this repo": it stops offering to set this repo up
 //   pair listen --nonce <n>  the connection listener `connect` starts in the background
-//   link <id>|none [dir]     the person's pick of the repo's Vercel project
+//   link <id> <resource>|none [dir]   the person's pick of the repo's project at a provider
 //   keys sort | keys save …  where each of the team's tokens belongs, and its note (ADR 0084, keys.mjs)
 //   keys <project> [<token>…]  a project's tokens, from the panel's Choose keys (ADR 0077)
 //   view | inbox <id> approve|reject | panel [dir]   for the panel (ADR 0078)
@@ -34,57 +36,48 @@
 //   hook                     at session start: read and send again once the last is 15 minutes old
 //                            (session-hook.mjs)
 //   autoupdate [on] | update the plugin's own updates (ADR 0079)
+// Version 0.10's forms, `team <id>`, `link <resource>|none` and `status --vercel`, are Vercel's.
 
-import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { findOnPath } from './cli.mjs';
-import { cliStep, installStep, loginStep, plainTeams, signInHere } from './cli-steps.mjs';
+import { cliStep, installStep, loginStep, signInHere } from './cli-steps.mjs';
 import { BROWSER_NEXT, cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
 import { foundDomains } from './domains.mjs';
+import { keepLink, keepScan, pickQuestion } from './filed.mjs';
 import { chooseKeys, keysFound, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelAnswer, repoAt, repoKey } from './panel-data.mjs';
+import { failure, urgent } from './problems.mjs';
+import { OFFLINE, readProvider, round, sendKept } from './provider.mjs';
+import { list, shown } from './quote.mjs';
+import { addLater, cancelReadAhead, endReadAhead, findCli, readAhead, untilReadAhead } from './read.mjs';
+import { hasRecipe, recipe, recipeIds, words } from './recipe.mjs';
+import { sessionHook } from './session-hook.mjs';
 import {
   askAbout,
   askedAbout,
   chooseCli,
+  chosen,
   clear as clearSetup,
   finish as finishSetup,
+  nextQuestion,
   scanAnswer,
-  sendQuestion,
   step,
 } from './setup.mjs';
-import { failure, OTHER_TEAM, Refusal, urgent } from './problems.mjs';
-import { list, plain, shown } from './quote.mjs';
-import { sessionHook } from './session-hook.mjs';
-import {
-  accounts,
-  addLater,
-  Failure,
-  findCli,
-  LATER,
-  markLater,
-  projectCount,
-  readAccount,
-  readAhead,
-  recipe,
-  untilReadAhead,
-  withLater,
-} from './read.mjs';
 import * as flashlit from './flashlit.mjs';
 import { autoUpdate, update } from './updates.mjs';
-import { answerMore, covered, moreToAsk, sharedToo } from './yes.mjs';
+import { answerMore, covered, moreToAsk } from './yes.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
-const VERCEL = recipe('vercel');
+/** The provider a form from version 0.10 names: it read Vercel alone. */
+const BEFORE = 'vercel';
 const print = (/** @type {unknown} */ value) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const answer = (/** @type {string} */ say, /** @type {string} */ next, data = {}) => print({ say, next, ...data });
 const named = (/** @type {{ name?: unknown } | null | undefined} */ organization) =>
   organization?.name ? shown(organization.name) : 'Flashlit';
-const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
 /** A panel closed in this repo stays closed, the setup's steps in it, until the person opens it. */
 const STEPS_SHOWN = 'The panel beside the chat shows each step; if you closed it here, /flashlit opens it.';
 
@@ -95,158 +88,46 @@ const args = at === -1 ? argv : [...argv.slice(0, at), ...argv.slice(at + 2)];
 const [command, ...rest] = args;
 const flag = (/** @type {string} */ name) => rest.includes(name);
 const valueOf = (/** @type {string} */ name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
-// The repo folder: the first plain argument, or the second after `link <id>` or `repo skip`.
+// The repo folder: the first plain argument, or the one after `link <id> <resource>` or `repo skip`.
 const positional = rest.filter((part, index) => !part.startsWith('--') && !rest[index - 1]?.startsWith('--'));
+const linkNames = command === 'link' && hasRecipe(positional[0]);
 const dir = resolve(
-  (command === 'link' || command === 'repo'
-    ? positional[1]
-    : ['start', 'scan', 'status', 'read', 'send', 'panel'].includes(String(command))
-      ? positional[0]
-      : undefined) ?? '.',
+  (command === 'link'
+    ? positional[linkNames ? 2 : 1]
+    : command === 'repo'
+      ? positional[1]
+      : ['start', 'scan', 'status', 'read', 'send', 'panel'].includes(String(command))
+        ? positional[0]
+        : undefined) ?? '.',
 );
 
 /** @param {string} data */
 async function main(data) {
+  local.moveOldReadings(data);
   let config = local.config(data);
   let base = flashlit.flashlitUrl(config);
   let organization = config?.organizations[0] ?? null;
   const place = repoAt(dir);
   const key = repoKey(place);
 
-  /** The repo's scan and the one question (`setup.mjs`); `said` when the person said it runs on Vercel. */
-  const scanHere = (said = false) =>
+  /** The repo's scan and the questions after it (`setup.mjs`); `said` names the providers the person said it runs on. */
+  const scanHere = (/** @type {string[]} */ said = []) =>
     scanAnswer({ data, root: place.root, key, connected: organization !== null, said });
 
-  /** Whether the person chose to connect Vercel for this repo. @returns {boolean} */
-  const usesVercel = () => local.panelFile(data).scanned[key]?.usesVercel ?? false;
+  /** The providers the person chose to connect for this repo. */
+  const chosenHere = () => chosen(local.panelFile(data).scanned[key]);
 
-  /** Where the Vercel CLI's steps start from (`cli-steps.mjs`). */
-  const cliAt = () => ({ data, config, key, connected: `Connected to ${named(organization)}.` });
-  /** After the person chose to connect Vercel, its CLI's next step, then the send (ADR 0088). */
-  const next = async () => (organization ? cliStep(cliAt()) : OFFLINE);
-
-  /**
-   * Reads Vercel here; sends only when `send` is set. `only` is the team the yes was to: another, as
-   * after the CLI signed in elsewhere, is asked about first, as this repo's `question`. `yes` is how far
-   * the yes goes (`yes.mjs`): what it doesn't cover isn't read for it.
-   * @param {boolean} send @param {string | null} only @param {'setup' | 'read'} question @param {number} yes
-   */
-  const readVercel = async (send, only, question, yes) => {
-    const cli = await findCli(VERCEL, data);
-    if ('problem' in cli) return { say: cli.problem, next: 'install_cli', install: VERCEL.install };
-    if (!organization) return OFFLINE;
-    // With a team chosen, the reading's own answers name it; the CLI is asked for its teams first only
-    // when there is a choice to make.
-    const chosen = Object.keys(config?.accounts.vercel ?? {})[0];
-    /** @type {{ id: string, name: string }[]} */
-    let seen = [];
-    /** @type {Awaited<ReturnType<typeof readAccount>> & { yes: number }} */
-    let reading;
-    try {
-      if (!chosen) seen = await accounts(cli);
-      const account = chosen ?? (seen.length === 1 ? seen[0]?.id : undefined);
-      if (!account) return { say: 'Your Vercel CLI sees several teams.', next: 'team', teams: plainTeams(seen) };
-      if (only !== null && account !== only) {
-        if (flag('--stale')) throw new Refusal(OTHER_TEAM);
-        send = false;
-      }
-      // Without a yes, what is asked about is everything the recipe reads.
-      if (!send) yes = VERCEL.yes;
-      // Before the yes, the steps read later go on in the background, so the question comes sooner.
-      const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes);
-      reading = { ...read, yes };
-      if (chosen) seen = await accounts(cli, reading.answers);
-    } catch (error) {
-      if (error instanceof Failure && error.status === 401) return signedOut();
-      throw error;
-    }
-    const account = reading.account;
-    local.writeJson(join(data, 'reading.json'), reading);
-    if (!send) {
-      // Marked first, so the run finds its reading waiting; then with the run's process ID.
-      markLater(data, reading.readAt, null);
-      const later = spawn(process.execPath, [SELF, 'read', '--later', '--data', data], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        cwd: data,
-      });
-      markLater(data, reading.readAt, later.pid ?? null);
-      later.unref();
-    }
-    const name = shown(seen.find((each) => each.id === account)?.name ?? account);
-    const projects = projectCount(reading);
-    // No count of tokens: the CLI lists the person's tokens of every team, and the team's own come
-    // with the tokens' question (ADR 0088).
-    const read = `Read your Vercel team ${name}: ${String(projects)} projects.`;
-    if (!send) {
-      askAbout(data, key, question, account, yes);
-      return {
-        say: `${read} Nothing has been sent yet.`,
-        next: 'confirm_send',
-        confirm: `Share with Flashlit what I read of the Vercel team ${name}: all ${String(projects)} of its projects, not only this repo's, ${[VERCEL.sends, ...sharedToo(VERCEL)].join('; and ')}?`,
-      };
-    }
-    return { say: `${read} ${await sendReading({ team: account, yes }, name)}`, next: 'done' };
+  /** The provider a command that names none is about: this repo's first chosen, else one read here before. */
+  const current = () => {
+    const ids = recipeIds();
+    const runs = local.state(data).providers;
+    return chosenHere()[0] ?? ids.find((id) => runs[id]?.sentAt) ?? ids.find((id) => config?.accounts[id]) ?? BEFORE;
   };
 
-  const signedOut = () => {
-    round({ outcome: 'failed', signedOut: true, message: 'Your Vercel CLI is signed out.', class: 'sign_in' });
-    return { say: 'Your Vercel CLI here is signed out.', next: 'login' };
-  };
-
-  /** @param {{ outcome: string, signedOut: boolean, message: string, class?: string, reason?: string }} last */
-  const round = (last) =>
-    local.updatePanelFile(data, (file) => ({
-      ...file,
-      rounds: { ...file.rounds, vercel: { ...last, at: new Date().toISOString() } },
-    }));
-
-  /**
-   * Sends the reading kept here of the team the yes was to, when it holds no more than the yes covers,
-   * and keeps what Flashlit answered for the panel; '' when none such is kept. Without the team's name,
-   * as from `send` after a reading kept ahead, it says what was read, naming the team Flashlit's answer
-   * names.
-   * @param {{ team: string | null, yes: number }} asked @param {string} [team]
-   */
-  const sendReading = async (asked, team) => {
-    const kept = local.readJson(join(data, 'reading.json'));
-    if (!kept || !organization || kept.account !== asked.team || (kept.yes ?? 1) > asked.yes) return '';
-    const { yes: _, ...reading } = kept;
-    const stored = await flashlit.sendReading(base, organization.key, reading);
-    local.rmQuietly(join(data, 'reading.json'));
-    local.rmQuietly(join(data, LATER));
-    const now = new Date().toISOString();
-    local.updatePanelFile(data, (file) => ({
-      ...file,
-      summaries: stored?.summary ? { ...file.summaries, vercel: stored.summary } : file.summaries,
-      // Each token's home and Flashlit's proposals, from a Flashlit that keeps them (ADR 0084).
-      answers: {
-        ...file.answers,
-        vercel: { account: reading.account, at: now, resources: stored?.resources ?? [], keys: stored?.keys ?? null },
-      },
-    }));
-    round({ outcome: 'sent', signedOut: false, message: 'Read and sent.' });
-    const yes = Math.max(covered(data, 'vercel'), asked.yes);
-    local.updateRun(data, 'vercel', { sentAt: now, triedAt: now, problem: null, yes });
-    await keepView();
-    const answered = stored?.summary?.account?.name;
-    if (team) return 'Synced it to Flashlit.';
-    const projects = Array.isArray(reading.answers) ? projectCount(reading) : 0;
-    return `Read your Vercel team${answered ? ` ${shown(answered)}` : ''}: ${String(projects)} projects. Synced it to Flashlit.`;
-  };
-
-  /**
-   * Sends the kept reading, when it is of the team this repo's question named, with what the background
-   * run read since; without that, as it is. @param {'setup' | 'read'} question
-   */
-  const sendKept = async (question) => {
-    const asked = askedAbout(data, key, question);
-    if (asked.team === null || local.readJson(join(data, 'reading.json'))?.account !== asked.team) return '';
-    const cli = await findCli(VERCEL, data);
-    if (!('problem' in cli)) await withLater(cli, data).catch(() => undefined);
-    return sendReading(asked);
-  };
+  /** Where a provider's CLI's steps start from (`cli-steps.mjs`). @param {string} id */
+  const cliAt = (id) => ({ data, config, key, connected: `Connected to ${named(organization)}.`, id });
+  /** After the person chose to connect a provider, its CLI's next step, then the send (ADR 0088). @param {string} id */
+  const next = async (id) => (organization ? cliStep(cliAt(id)) : OFFLINE);
 
   /** The domains this run's view holds, for the answer; nothing until one came (`domains.mjs`). */
   let domains = /** @type {ReturnType<typeof foundDomains>} */ ({});
@@ -261,9 +142,12 @@ async function main(data) {
     }
   };
 
+  /** Where `provider.mjs` reads and sends from. @returns {import('./provider.mjs').Here} */
+  const here = () => ({ data, key, self: SELF, config, organization, base, keepView });
+
   /** The setup's end: this project's keys and the domains, also where nothing was asked about them. */
-  const ended = (/** @type {string} */ say, reads = usesVercel(), refused = false) => {
-    const keys = reads ? keysFound(data, filedRepo(local.panelFile(data), place)?.vercel ?? [], refused) : '';
+  const ended = (/** @type {string} */ say, reads = chosenHere().length > 0, refused = false) => {
+    const keys = reads ? keysFound(data, filedRepo(local.panelFile(data), place), refused) : '';
     finishSetup(data);
     return answer([say, keys].filter(Boolean).join('\n'), 'done', reads ? domains : {});
   };
@@ -276,6 +160,18 @@ async function main(data) {
     return print({ ...question, say: `${say}\n${question.say}` });
   };
 
+  /**
+   * After the send or a pick: the person's pick of the repo's project at the next provider read here
+   * that matched none, or the tokens' question.
+   * @param {string} say
+   */
+  const nextPick = (say) => {
+    const pick = pickQuestion(data, place);
+    if (!pick) return thenKeys(say);
+    step(data, 'send', 'now', pick.step);
+    return answer(`${say} ${pick.say}`, 'pick', pick.ask);
+  };
+
   // Connected: the panel shows the organization, and the scan waits for the person's OK, so it is a
   // step they see rather than one that slips by (round 4).
   const connectedThenScan = (also = '') => {
@@ -284,6 +180,21 @@ async function main(data) {
     return answer(`Claude is connected to ${named(organization)}.${also}`, 'scan', {
       ask: 'Scan this repo now for the services it uses? It runs on this computer and sends nothing.',
     });
+  };
+
+  /**
+   * The providers `read` reads: those it names, or each one the person said yes to, chose to connect
+   * here, or chose an account of, else those this repo's scan found.
+   */
+  const toRead = () => {
+    const named = (valueOf('--provider') ?? '').split(',').filter(hasRecipe);
+    if (named.length > 0) return named;
+    const ids = recipeIds().filter(
+      (id) => covered(data, id) > 0 || chosenHere().includes(id) || config?.accounts[id] !== undefined,
+    );
+    if (ids.length > 0) return ids;
+    const found = /** @type {string[]} */ (local.panelFile(data).scanned[key]?.connectable ?? []).filter(hasRecipe);
+    return found.length > 0 ? found : [current()];
   };
 
   switch (command) {
@@ -295,41 +206,56 @@ async function main(data) {
     case 'scan':
       return print(scanHere());
     case 'status': {
-      // "It runs on Vercel" scans again with Vercel in, for its own prompt.
-      if (flag('--vercel')) return print(scanHere(true));
-      // The person's answer about connecting Vercel's CLI, asked on its own before the one question
-      // that sends (round 5): `--connect vercel` sets the CLI up here, `--skip vercel` leaves it out.
-      if (valueOf('--connect') === 'vercel' || valueOf('--skip') === 'vercel') {
-        chooseCli(data, key, flag('--connect'));
+      // "It runs on Vercel" scans again with the provider in, for its own prompt.
+      const said = flag('--vercel') ? BEFORE : valueOf('--said');
+      if (said !== undefined) {
+        if (!hasRecipe(said)) return answer(`Flashlit reads ${list(recipeIds())} through their CLIs.`, 'stop');
+        return print(scanHere([said]));
+      }
+      // The person's answer about connecting a provider's CLI, asked on its own before the one question
+      // that sends (round 5): `--connect <id>` sets the CLI up here, `--skip <id>` leaves it out.
+      const id = valueOf('--connect') ?? valueOf('--skip');
+      if (id !== undefined) {
+        if (!hasRecipe(id)) return answer(`Flashlit reads ${list(recipeIds())} through their CLIs.`, 'stop');
+        const { name } = recipe(id);
+        chooseCli(data, key, id, flag('--connect'));
         if (!flag('--connect')) {
-          // A reading kept earlier, as by the panel's Read again, goes nowhere on this no.
-          local.rmQuietly(join(data, 'reading.json'));
-          return print({ say: 'Vercel is left out: nothing of it is read.', ...sendQuestion(data, key) });
+          // A reading kept earlier, as by the panel's Read again, goes nowhere on this no, nor do the
+          // steps its background run still reads (`addLater`), nor one the setup started ahead.
+          const files = local.readingFiles(id);
+          cancelReadAhead(data, id);
+          local.rmQuietly(join(data, files.later));
+          local.rmQuietly(join(data, files.kept));
+          return print({ say: `${String(name)} is left out: nothing of it is read.`, ...nextQuestion(data, key) });
         }
-        const first = await next();
+        const first = await next(id);
         // Signed out: its sign-in opens, as the question said, and this run waits for it (round 6).
-        const then = first.next === 'login' && organization ? await signInHere(cliAt()) : first;
+        const then = first.next === 'login' && organization ? await signInHere(cliAt(id)) : first;
         if (then.next !== 'send') return print(then);
-        const team = 'team' in then && typeof then.team === 'string' ? ` to ${then.team}` : '';
-        askAbout(data, key, 'setup', 'id' in then && typeof then.id === 'string' ? then.id : null, VERCEL.yes);
-        step(data, 'providers', 'done', `${VERCEL.name} is connected`);
+        const account = 'account' in then && typeof then.account === 'string' ? ` to ${then.account}` : '';
+        const accountId = 'accountId' in then && typeof then.accountId === 'string' ? then.accountId : null;
+        askAbout(data, key, 'setup', id, accountId, recipe(id).yes);
+        step(data, 'providers', 'done', `${String(name)} is connected`);
         // Read while the person reads the question: it sends nothing, and `send` then only sends.
-        readAhead(SELF, data);
+        readAhead(SELF, data, id);
         return print({
-          say: `Vercel is connected through your Vercel CLI, signed in${team}. I'm reading your Vercel team here while you decide; nothing is shared before your yes.`,
-          ...sendQuestion(data, key),
+          say: `${String(name)} is connected through your ${String(name)} CLI, signed in${account}. I'm reading your ${String(name)} ${words(recipe(id)).account} here while you decide; nothing is shared before your yes.`,
+          ...nextQuestion(data, key),
         });
       }
-      // On a yes, from an older skill: the CLI's steps, then the send.
+      // On a yes, from an older skill: each provider's CLI's steps, then the send.
       step(data, 'answer', 'done', 'You approved what is shared');
-      const then = await next();
-      if (then.next === 'send' && usesVercel()) step(data, 'providers', 'done', `${VERCEL.name} is connected`);
-      return print(then);
+      for (const each of chosenHere()) {
+        const then = await next(each);
+        if (then.next !== 'send') return print(then);
+        step(data, 'providers', 'done', `${String(recipe(each).name)} is connected`);
+      }
+      return answer(`Connected to ${named(organization)}.`, organization ? 'send' : 'connect');
     }
     case 'install':
-      return print(await installStep(data));
+      return print(await installStep(data, hasRecipe(rest[0]) ? rest[0] : current()));
     case 'login':
-      return print(await loginStep(data, rest[0] === 'wait'));
+      return print(await loginStep(data, hasRecipe(rest[0]) ? rest[0] : current(), rest.includes('wait')));
     case 'connect': {
       if (rest[0] === 'cancel') {
         cancelConnecting(data);
@@ -387,88 +313,134 @@ async function main(data) {
     case 'pair':
       if (rest[0] === 'listen') await listen(data, base, String(valueOf('--nonce')));
       return;
-    case 'team': {
-      const id = rest[0];
-      if (!config || !organization || !id || !/^[A-Za-z0-9_-]{1,100}$/.test(id))
-        return answer('Name a team by its ID, as status listed it.', 'team');
-      local.saveConfig(data, { ...config, accounts: { ...config.accounts, vercel: { [id]: [organization.id] } } });
-      // The person named the team themself, for this repo's setup; what its question covers stays.
-      askAbout(data, key, 'setup', id, askedAbout(data, key, 'setup').yes);
-      return answer('I read that Vercel team from now on.', 'status');
+    case 'team':
+    case 'account': {
+      const [id, accountId] = command === 'team' ? [BEFORE, rest[0]] : rest;
+      if (!config || !organization || !hasRecipe(id) || !accountId || !/^[A-Za-z0-9_-]{1,100}$/.test(accountId))
+        return answer('Name an account by its ID, as status listed it.', 'account');
+      local.saveConfig(data, { ...config, accounts: { ...config.accounts, [id]: { [accountId]: [organization.id] } } });
+      // The person named the account themself, for this repo's setup; what its question covers stays.
+      askAbout(data, key, 'setup', id, accountId, askedAbout(data, key, 'setup', id).yes);
+      return answer(`I read that ${String(recipe(id).name)} ${words(recipe(id)).account} from now on.`, 'status');
     }
     case 'read': {
       // Read here and keep it until the person's yes in the chat. Once they have said yes to a first
       // send, the panel's "Read again" and the session-start reading send too; before that, only `send`
-      // sends anything about Vercel, whoever runs `read`. `--keep` keeps it even then.
+      // sends anything of a provider, whoever runs `read`. `--keep` keeps it even then.
       if (flag('--later')) {
-        const cli = await findCli(VERCEL, data);
+        const id = valueOf('--provider');
+        if (!hasRecipe(id)) return;
+        const cli = await findCli(recipe(id), data);
         if (!('problem' in cli)) await addLater(cli, data);
         return;
       }
       const owner = valueOf('--stale');
-      const answered = flag('--more') ? answerMore(data, VERCEL, String(valueOf('--more'))) : null;
-      if (answered) return print(answered);
-      const agreed = covered(data, 'vercel');
+      // An answer about what a newer recipe reads is about the providers that have more to ask.
+      const more = flag('--more') ? String(valueOf('--more')) : undefined;
+      const asking = more === undefined ? [] : toRead().filter((id) => moreToAsk(data, recipe(id), true) !== null);
+      /** @type {any[]} */
+      const answers = [];
       try {
-        const shared = local.panelFile(data).answers.vercel?.account ?? null;
-        const step = await readVercel(agreed > 0 && !flag('--keep'), shared, 'read', agreed);
-        // What a newer recipe reads is asked about once, after the reading the yes already covers.
-        const more = step.next === 'done' ? moreToAsk(data, VERCEL) : null;
-        if (owner !== undefined) return;
-        print({ ...step, ...(more ? { next: 'confirm_more', confirm: more.question } : domains) });
-      } catch (error) {
-        // Its class says whose move it is (ADR 0083): the panel shows it as a quiet line or a warning.
-        const { problem, message } = failure(error);
-        round({
-          outcome: 'failed',
-          signedOut: problem.class === 'sign_in',
-          message,
-          class: problem.class,
-          reason: problem.reason,
-        });
-        if (owner === undefined) throw error;
-        // A background reading's problem is said at the next session start only when the person can
-        // act on it, or nothing has arrived for days; one that passes is read again then, unsaid.
-        const sentAt = local.state(data).providers.vercel?.sentAt ?? null;
-        const said = urgent(problem, sentAt) ? message : null;
-        local.updateRun(data, 'vercel', { triedAt: new Date().toISOString(), problem: said });
+        for (const id of asking.length > 0 ? asking : toRead()) {
+          const found = recipe(id);
+          const answered = more === undefined ? null : answerMore(data, found, more);
+          if (answered) {
+            answers.push(answered);
+            continue;
+          }
+          const agreed = covered(data, id);
+          try {
+            const shared = local.panelFile(data).answers[id]?.account ?? null;
+            const got = await readProvider(here(), id, {
+              send: agreed > 0 && !flag('--keep'),
+              only: shared,
+              question: 'read',
+              yes: agreed,
+              stale: owner !== undefined,
+            });
+            // What a newer recipe reads is asked about once, after the reading the yes already covers.
+            const asked = got.next === 'done' ? moreToAsk(data, found) : null;
+            answers.push(asked ? { ...got, next: 'confirm_more', confirm: asked.question } : got);
+          } catch (error) {
+            // Its class says whose move it is (ADR 0083): the panel shows it as a quiet line or a warning.
+            const { problem, message } = failure(error, String(found.name));
+            round(data, id, {
+              outcome: 'failed',
+              signedOut: problem.class === 'sign_in',
+              message,
+              class: problem.class,
+              reason: problem.reason,
+            });
+            if (owner === undefined) throw error;
+            // A background reading's problem is said at the next session start only when the person can
+            // act on it, or nothing has arrived for days; one that passes is read again then, unsaid.
+            const sentAt = local.state(data).providers[id]?.sentAt ?? null;
+            const said = urgent(problem, sentAt) ? message : null;
+            local.updateRun(data, id, { triedAt: new Date().toISOString(), problem: said });
+          }
+        }
       } finally {
         if (owner !== undefined) local.releaseLock(data, owner);
+        // A reading the setup started ahead, after the person's no to its provider meanwhile.
+        if (flag('--keep')) for (const id of toRead()) endReadAhead(data, id);
       }
-      return;
+      if (owner !== undefined) return;
+      // One answer: what each said, and the first step still to take.
+      const waiting = answers.find((each) => each.next !== 'done');
+      const last = waiting ?? answers.at(-1) ?? { next: 'done' };
+      return print({
+        ...last,
+        say: answers.map((each) => each.say).join('\n'),
+        ...(waiting ? {} : domains),
+      });
     }
     case 'send': {
       if (!config || !organization) return print(OFFLINE);
       // On the yes to what `read` asked, which names the reading alone: no scan goes with it.
       if (flag('--reading')) {
-        const sent = await sendKept('read');
-        return sent
-          ? answer(sent, 'done', domains)
+        const sent = [];
+        for (const id of toRead()) sent.push(await sendKept(here(), id, 'read'));
+        const said = sent.filter(Boolean);
+        return said.length > 0
+          ? answer(said.join('\n'), 'done', domains)
           : answer('The reading you were asked about no longer waits here, so nothing was sent.', 'read');
       }
       // A repo never scanned here was never asked about: its scan comes first, and then its question.
       if (!local.panelFile(data).scanned[key]) return connectedThenScan();
       // Run on the person's yes to sending (ADR 0081).
       step(data, 'answer', 'done', 'You approved what is shared');
-      const reads = usesVercel();
-      let vercelSent = '';
-      step(data, 'send', 'now', reads ? `Reading ${VERCEL.name}, then syncing it with the scan` : 'Syncing the scan');
-      // Only where this repo's question named Vercel: a reading another repo kept waits for its own yes.
-      if (reads) {
-        // The reading the setup started once Vercel was connected, if it is still at it (round 6).
-        await untilReadAhead(data);
-        vercelSent = await sendKept('setup');
-        if (!vercelSent) {
-          // None kept of the team the question named: it is read now (ADR 0088). A step it needs first,
-          // such as a sign-in, or a yes to another team, comes back to the session, and `send` runs again.
-          const asked = askedAbout(data, key, 'setup');
-          const then = await readVercel(true, asked.team ?? '', 'setup', asked.yes);
+      const reads = chosenHere();
+      const names = list(reads.map((id) => String(recipe(id).name)));
+      step(
+        data,
+        'send',
+        'now',
+        reads.length > 0 ? `Reading ${names}, then syncing it with the scan` : 'Syncing the scan',
+      );
+      // Only the providers this repo's question named: a reading another repo kept waits for its own yes.
+      const sent = [];
+      for (const id of reads) {
+        // The reading the setup started once the provider was connected, if it is still at it (round 6).
+        await untilReadAhead(data, id);
+        let said = await sendKept(here(), id, 'setup');
+        if (!said) {
+          // None kept of the account the question named: it is read now (ADR 0088). A step it needs
+          // first, such as a sign-in, or a yes to another account, comes back to the session, and `send`
+          // runs again.
+          const asked = askedAbout(data, key, 'setup', id);
+          const then = await readProvider(here(), id, {
+            send: true,
+            only: asked.account ?? '',
+            question: 'setup',
+            yes: asked.yes,
+          });
           if (then.next !== 'done') {
-            step(data, 'send', 'now', `${VERCEL.name} needs one more step: answer in the chat`);
+            step(data, 'send', 'now', `${String(recipe(id).name)} needs one more step: answer in the chat`);
             return print(then);
           }
-          vercelSent = then.say;
+          said = then.say;
         }
+        sent.push(said);
       }
       const report = detect(place.root);
       const filed = await flashlit.sendScan(base, organization.key, {
@@ -477,75 +449,40 @@ async function main(data) {
         findings: report.findings,
         scannerVersion: report.scannerVersion,
       });
-      const unread = report.findings.filter((finding) => finding.service !== 'vercel').map((finding) => finding.name);
-      const ids = filed.vercel.map((/** @type {any} */ each) => String(each.externalId));
-      local.updatePanelFile(data, (file) => ({
-        ...file,
-        repos: {
-          ...file.repos,
-          [key]: {
-            remote: report.repo.remote,
-            project: { name: filed.project.name, url: filed.project.url },
-            vercel: ids,
-            unread,
-          },
-        },
-      }));
-      local.markFiled(data, ids, filed.project);
+      const matched = keepScan(data, key, report, filed, reads);
       await keepView();
       const project = `${shown(filed.project.name)} is now a project in Flashlit: ${filed.project.url}`;
-      const matched =
-        filed.vercel.length > 0
-          ? ` Matched to your Vercel project ${list(filed.vercel.map((/** @type {any} */ each) => shown(each.name)))} by its Git address.`
-          : '';
       const found =
         report.findings.length > 0 ? ` Services found: ${list(report.findings.map(({ name }) => name))}.` : '';
-      const sent = `${vercelSent ? ` ${vercelSent}` : ''}${found}`;
-      const here = reads ? (domains.domains ?? []).filter((domain) => domain.here).map(({ name }) => name) : [];
-      const withIts = here.length > 0 ? `, with ${list(here)}` : '';
+      const told = `${sent.length > 0 ? ` ${sent.join(' ')}` : ''}${found}`;
+      const hereNow =
+        reads.length > 0 ? (domains.domains ?? []).filter((domain) => domain.here).map(({ name }) => name) : [];
+      const withIts = hereNow.length > 0 ? `, with ${list(hereNow)}` : '';
       step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit${withIts}`);
-      if (
-        reads &&
-        filed.vercel.length === 0 &&
-        filed.pick.length > 0 &&
-        report.repo.remote &&
-        !local.noVercelFor(data, report.repo.remote)
-      ) {
-        step(data, 'send', 'now', `Synced. Which ${VERCEL.name} project is this app? Answer in the chat`);
-        return answer(`${project}.${sent} No Vercel project matched this repo by its Git address.`, 'pick', {
-          pick: filed.pick.map((/** @type {any} */ each) => ({ externalId: each.externalId, name: plain(each.name) })),
-          question: 'Which of these Vercel projects is this app?',
-        });
-      }
-      return thenKeys(`${project}.${matched}${sent}`);
+      return nextPick(`${project}.${matched}${told}`);
     }
     case 'link': {
       const filed = filedRepo(local.panelFile(data), place);
-      const choice = rest[0];
-      if (!config || !organization || !filed?.remote || !choice)
+      const [id, choice] = linkNames ? positional : [BEFORE, positional[0]];
+      if (!config || !organization || !filed?.remote || !choice || !hasRecipe(id))
         return answer('Send the repo to Flashlit first.', 'send');
       step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit`);
+      const found = recipe(id);
+      const { resource } = words(found);
       if (choice === 'none') {
-        local.rememberNoVercel(data, filed.remote);
+        local.rememberNone(data, filed.remote, id);
         await keepView();
-        return thenKeys('OK: this app has no Vercel project.');
+        return nextPick(`OK: this app has no ${String(found.name)} ${resource}.`);
       }
       const linked = await flashlit.sendLink(base, organization.key, {
         remote: filed.remote,
-        provider: 'vercel',
+        provider: id,
         externalId: choice,
       });
-      local.updatePanelFile(data, (file) => ({
-        ...file,
-        repos: {
-          ...file.repos,
-          [key]: { ...filed, vercel: [...new Set([...filed.vercel, linked.linked.externalId])] },
-        },
-      }));
-      local.markFiled(data, [String(linked.linked.externalId)], linked.project);
+      keepLink(data, key, filed, id, linked);
       await keepView();
-      return thenKeys(
-        `I matched ${shown(linked.project.name)} to your Vercel project ${shown(linked.linked.name)}: ${linked.project.url}`,
+      return nextPick(
+        `I matched ${shown(linked.project.name)} to your ${String(found.name)} ${resource} ${shown(linked.linked.name)}: ${linked.project.url}`,
       );
     }
     case 'keys':
@@ -610,13 +547,12 @@ async function main(data) {
     }
     case 'panel': {
       const from = local.marketplaceOf(SELF);
+      // Each provider's own pages, as to change the plan or manage its API keys, come with Flashlit's view.
+      const clis = Object.fromEntries(recipeIds().map((id) => [id, findOnPath(recipe(id).cli) !== null]));
       return print({
-        ...panelAnswer({ data, organization, place, hasCli: findOnPath('vercel') !== null }),
+        ...panelAnswer({ data, organization, place, clis }),
         plugin: { autoUpdate: from ? local.autoUpdateState(from.marketplace) : null },
-        links: {
-          connections: new URL('/settings/connections', base).toString(),
-          tokens: 'https://vercel.com/account/tokens',
-        },
+        links: { connections: new URL('/settings/connections', base).toString() },
         start: '/flashlit:start',
       });
     }
@@ -629,7 +565,7 @@ async function main(data) {
     default:
       print({
         error:
-          'Commands: scan, status, install, login [wait], connect [wait], team <id>, read, send, link <id>|none, keys, view, inbox, panel, hook, autoupdate [on], update',
+          'Commands: scan, status, install [id], login [id] [wait], connect [wait], account <id> <account>, read, send, link <id> <resource>|none, keys, view, inbox, panel, hook, autoupdate [on], update',
       });
   }
 }

@@ -87,6 +87,8 @@ interface ViewCard {
   /** Flashlit's page where the person adds what couldn't be found of a domain. */
   add?: { label: string; href: string } | null;
   vercel: { account: string; project: string } | null;
+  /** A resource a provider read: its provider, account and ID; absent from a Flashlit before 0.11. */
+  linked?: { provider: string; account: string; project: string } | null;
 }
 type Color = 'blue' | 'orange' | 'aqua' | 'yellow' | 'magenta' | 'green' | 'violet' | 'red';
 interface ViewProject {
@@ -212,7 +214,14 @@ interface PanelData {
     readAt: string | null;
     quiet?: boolean;
     more?: string | null;
+    /** The provider it is of, the one the person acts on first, and the name of each it speaks of (ADR 0096). */
+    provider?: string;
+    name?: string;
+    names?: string[];
   };
+  /** The providers Flashlit connects from this computer, and the account of each it read. */
+  connects?: { id: string; name: string }[];
+  accounts?: Record<string, string>;
   organization: string | null;
   /** The setup's steps while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
   setup?: Setup | null;
@@ -294,8 +303,11 @@ const CARD_TYPES: Record<CardType, string> = {
   domain: 'Domains',
 };
 
-/** The providers Flashlit connects from this computer: each with a recipe in `scripts/connectors`. */
-const CONNECTS = new Map([['vercel', 'Vercel']]);
+/** The providers Flashlit connects from this computer, by ID: each with a recipe in `scripts/connectors`. */
+const connectsOf = (panel: PanelData) =>
+  new Map((panel.connects ?? [{ id: 'vercel', name: 'Vercel' }]).map(({ id, name }) => [id, name]));
+/** The resource a card is of, as a Flashlit before 0.11 names Vercel's alone. */
+const linkOf = (card: ViewCard) => card.linked ?? (card.vercel && { provider: 'vercel', ...card.vercel });
 /** How Flashlit ends a service's plan and price without a price, and what the panel says where nothing can read one. */
 const NO_PRICE = /\bno price yet$/i;
 const UNREADABLE = "Can't read billing yet";
@@ -481,11 +493,11 @@ async function refreshView($: EngineInterface): Promise<void> {
 }
 
 /** Runs a command, then its `wait` while it says to wait, a few times at most, or until cancelled. */
-async function untilDone($: EngineInterface, command: string, waiting: string): Promise<Answer> {
+async function untilDone($: EngineInterface, command: string, waiting: string, args: string[] = []): Promise<Answer> {
   // `--panel`: a connection made here begins no setup, and ends connected without its scan (ADR 0088).
-  let answer = asAnswer(await fl($, [command, '--panel'], LONG_MS));
+  let answer = asAnswer(await fl($, [command, ...args, '--panel'], LONG_MS));
   for (let tries = 0; answer.next === waiting && tries < 6 && !cancelling; tries += 1) {
-    answer = asAnswer(await fl($, [command, 'wait', '--panel'], LONG_MS));
+    answer = asAnswer(await fl($, [command, ...args, 'wait', '--panel'], LONG_MS));
   }
   // Cancelled while the listener was still starting: stop it now that it has.
   return cancelling ? asAnswer(await fl($, [command, 'cancel'], SHORT_MS)) : answer;
@@ -549,11 +561,26 @@ async function cancelConnecting($: EngineInterface): Promise<void> {
   await fl($, ['connect', 'cancel'], SHORT_MS);
 }
 
+/**
+ * What the panel says while it acts, of the provider the status is of, or, for a reading of several,
+ * of each. Matching a repo is Vercel's alone.
+ */
+function busyFor(action: Action | Errand): string {
+  const names = data?.status.names ?? [];
+  if (action === 'refresh' && names.length > 1) return `Reading ${names.join(' and ')} through your CLIs…`;
+  return action === 'link' ? BUSY.link : BUSY[action].replaceAll('Vercel', data?.status.name ?? 'Vercel');
+}
+
+/**
+ * Does one of the status's actions, or an errand. A sign-in or a CLI's setup is of the provider `args`
+ * names, else of the status's.
+ */
 async function act($: EngineInterface, action: Action | Errand, args: string[] = []): Promise<void> {
   if (busy) return;
-  busy = BUSY[action];
+  busy = busyFor(action);
   note = null;
   $.ui.invalidate('ui.render');
+  const provider = args.length > 0 ? args : data?.status.provider ? [data.status.provider] : [];
   try {
     const answer =
       action === 'refresh'
@@ -566,10 +593,10 @@ async function act($: EngineInterface, action: Action | Errand, args: string[] =
             action === 'org'
           ? asAnswer(await fl($, [action, ...args], action === 'update' ? LONG_MS : SHORT_MS))
           : action === 'sign_in'
-            ? await untilDone($, 'login', 'login_wait')
+            ? await untilDone($, 'login', 'login_wait', provider)
             : action === 'connect' || action === 'switch'
               ? await untilDone($, 'connect', 'connect_wait')
-              : asAnswer(await fl($, ['install'], LONG_MS));
+              : asAnswer(await fl($, ['install', ...provider], LONG_MS));
     // An installed update says what makes it run in its own task, so its answer isn't said again.
     updated = updated || (action === 'update' && answer.next === 'reload');
     note = action === 'update' && answer.next === 'reload' ? null : answer.say;
@@ -723,7 +750,7 @@ function matchesSearch(provider: ViewProvider, search: string): boolean {
 function statusLine(panel: PanelData): string {
   const { status } = panel;
   return status.state === 'connected' && status.readAt
-    ? `Flashlit: Vercel ✓ · read ${ago(status.readAt)}`
+    ? `Flashlit: ${(status.names ?? ['Vercel']).join(', ')} ✓ · read ${ago(status.readAt)}`
     : `Flashlit: ${status.text}`;
 }
 
@@ -1152,7 +1179,12 @@ export const register: Register = (on) => {
           : null}
         {busy ? null : (
           <Box flexDirection="row">
-            {textButton('action', ACTION_LABELS[panel.status.action], () => act($, panel.status.action), true)}
+            {textButton(
+              'action',
+              ACTION_LABELS[panel.status.action].replace('Vercel', panel.status.name ?? 'Vercel'),
+              () => act($, panel.status.action),
+              true,
+            )}
           </Box>
         )}
       </Box>
@@ -1488,7 +1520,8 @@ export const register: Register = (on) => {
 
     /** Whether nothing reads a service's billing, and nothing the panel offers would (ADR 0095). */
     const unreadable = (card: ViewCard) =>
-      !CONNECTS.has(card.provider) && !card.rows.some(({ id, value }) => id === 'billing' && value.type !== 'none');
+      !connectsOf(panel).has(card.provider) &&
+      !card.rows.some(({ id, value }) => id === 'billing' && value.type !== 'none');
     /** A plan or price as the panel says it: where nothing can read the price, that, rather than that there is none. */
     const priceOf = (value: CardValue, card: ViewCard): CardValue => {
       if (!('text' in value) || !unreadable(card)) return value;
@@ -1868,9 +1901,12 @@ export const register: Register = (on) => {
           case 'text': {
             // An amount alone would read as a monthly price (round 4), and a team's plan as each project's.
             if (id === 'cost' && /\d$/.test(value.text)) return `${value.text} this month`;
-            const team = id === 'plan' ? card.vercel?.account : undefined;
+            const team = id === 'plan' ? linkOf(card) : null;
             const sharing = view.projects.filter(({ cards }) =>
-              cards.some((each) => team !== undefined && each.vercel?.account === team),
+              cards.some((each) => {
+                const link = linkOf(each);
+                return team && link?.provider === team.provider && link.account === team.account;
+              }),
             ).length;
             return sharing > 1 ? `${value.text} · shared by ${String(sharing)}` : value.text;
           }
@@ -1884,15 +1920,19 @@ export const register: Register = (on) => {
        * already; with the CLI connected, another repo's is matched in the chat of a session there.
        */
       const connectOffer = (project: ViewProject, card: ViewCard) => {
-        const name = CONNECTS.get(card.provider);
+        const name = connectsOf(panel).get(card.provider);
         const key = `connect-${card.serviceId}`;
         const { state } = panel.status;
         if (!name || busy) return null;
-        if (card.vercel) {
-          const lost = state === 'signed_out' && card.vercel.account === panel.team?.account.id;
-          return lost ? textButton(key, 'Sign in', () => act($, 'sign_in')) : null;
+        const link = linkOf(card);
+        if (link) {
+          // Signed out where this computer reads the card's account.
+          const read = panel.accounts?.[card.provider] ?? (card.provider === 'vercel' ? panel.team?.account.id : null);
+          const lost =
+            state === 'signed_out' && (panel.status.provider ?? 'vercel') === card.provider && link.account === read;
+          return lost ? textButton(key, 'Sign in', () => act($, 'sign_in', [card.provider])) : null;
         }
-        const done = project.cards.some((each) => each.provider === card.provider && each.vercel);
+        const done = project.cards.some((each) => each.provider === card.provider && linkOf(each));
         const elsewhere = state === 'connected' && repoProject(panel)?.id !== project.id;
         return done || elsewhere
           ? null

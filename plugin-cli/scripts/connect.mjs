@@ -25,7 +25,7 @@ export const BROWSER_NEXT =
 
 const token = (/** @type {number} */ bytes) => randomBytes(bytes).toString('base64url');
 
-/** This computer's name, as the person sees it under API keys. */
+/** This computer's name, as the person sees it under Computers in Flashlit's account menu. */
 export function machineName() {
   const name = hostname()
     .replace(/[^\p{L}\p{N} ._'()-]/gu, '')

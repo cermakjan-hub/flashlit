@@ -5,7 +5,8 @@
 // reaches it, and stops it after two minutes or 64 MiB of output.
 // It installs nothing, signs nothing in by itself, and runs only the commands a connector lists. A
 // signed-out CLI that starts its own sign-in for a read, as the Vercel CLI does even with
-// `--non-interactive`, is stopped as soon as it says so, and answers as signed out (ADR 0088).
+// `--non-interactive`, is stopped as soon as it prints what its recipe's `signIn.starts` names, and
+// answers as signed out (ADR 0088).
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -13,13 +14,16 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const TIMEOUT_MS = 120_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
-/** What a CLI prints as it starts a sign-in of its own, before it opens the browser. */
-const SIGN_IN_STARTS = /no existing credentials found|starting login flow|\/oauth\/device/i;
 const SIGNED_OUT =
   'Not signed in: the CLI started its own sign-in, which was stopped. Please log in with its login command.';
 
 /** @typedef {{ file: string, prefix: string[] }} Program */
 /** @typedef {{ exitCode: number, stdout: string, stderr: string }} Result */
+/**
+ * Where and how a run starts: its folder, the variables cleared and set, and what the CLI prints as
+ * it starts a sign-in of its own, which stops the run.
+ * @typedef {{ cwd: string, clear: string[], set: Record<string, string>, starts?: RegExp }} RunOptions
+ */
 
 /** @param {string} path */
 const isFile = (path) => {
@@ -66,7 +70,7 @@ const waiting = [];
  * takes too long or prints too much is stopped, and answers as a failure.
  * @param {Program} program
  * @param {string[]} args
- * @param {{ cwd: string, clear: string[], set: Record<string, string> }} options
+ * @param {RunOptions} options
  * @returns {Promise<Result>}
  */
 export async function run(program, args, options) {
@@ -84,11 +88,10 @@ export async function run(program, args, options) {
 
 /**
  * One run of the program.
- * @param {Program} program @param {string[]} args
- * @param {{ cwd: string, clear: string[], set: Record<string, string> }} options
+ * @param {Program} program @param {string[]} args @param {RunOptions} options
  * @returns {Promise<Result>}
  */
-function start(program, args, { cwd, clear, set }) {
+function start(program, args, { cwd, clear, set, starts }) {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -121,7 +124,7 @@ function start(program, args, { cwd, clear, set }) {
       size += chunk.length;
       if (stopped) return;
       tail = (tail + chunk.toString('utf8')).slice(-400);
-      if (SIGN_IN_STARTS.test(tail)) stop(SIGNED_OUT);
+      if (starts?.test(tail)) stop(SIGNED_OUT);
       else if (size > MAX_OUTPUT) stop('The CLI printed too much.');
       else into.push(chunk);
     };
@@ -160,17 +163,26 @@ export function atLeast(version, minimum) {
 }
 
 /**
- * What a run means, as an HTTP-like status: the CLI's own `(401)` at the end of its errors, words
- * that say it is signed out, or a failure.
+ * What a run means, as an HTTP-like status, read from its own words as its recipe's `errors` say,
+ * in the order Flashlit's server reads them: signed out, by its exit code or its words; rate limited;
+ * a failure that means there is none; the status it printed; or else a failure, 502. A sign-in this
+ * file stopped is signed out, for every CLI.
  * @param {Result} result
+ * @param {{ signedOut?: string, signedOutExit?: number, status?: string, rateLimited?: string, none?: string }} [errors]
  */
-export function statusOf(result) {
+export function statusOf(result, errors = {}) {
   if (result.exitCode === 0) return 200;
-  const stated = /\((\d{3})\)\s*$/m.exec(result.stderr)?.[1];
-  if (stated) return Number(stated);
-  return /not (?:logged|signed) in|no existing credentials|please log ?in|run [`'"]?[a-z-]+ login/i.test(result.stderr)
-    ? 401
-    : 502;
+  if (result.stderr === SIGNED_OUT) return 401;
+  const said = `${result.stderr}\n${result.stdout}`;
+  const says = (/** @type {string | undefined} */ source) =>
+    source !== undefined && new RegExp(source, 'im').test(said);
+  if (errors.signedOutExit !== undefined && result.exitCode === errors.signedOutExit) return 401;
+  if (says(errors.signedOut)) return 401;
+  if (says(errors.rateLimited)) return 429;
+  if (says(errors.none)) return 404;
+  const printed = errors.status === undefined ? undefined : new RegExp(errors.status, 'im').exec(said)?.[1];
+  const status = printed ? Number(printed) : 502;
+  return status >= 400 && status <= 599 ? status : 502;
 }
 
 /** @param {number} status */

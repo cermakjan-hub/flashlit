@@ -935,6 +935,64 @@ test('offers the sign-in in the row of a service whose CLI a reading found signe
   await ui.unmount();
 });
 
+// ADR 0096: any provider with a recipe is connected, and signed in, the way Vercel is.
+const CONNECTS = [
+  { id: 'supabase', name: 'Supabase' },
+  { id: 'vercel', name: 'Vercel' },
+];
+
+test('offers to connect each provider with a recipe, and nothing once its project is read', async ($, on) => {
+  const found = { ...card(cardId(1), 'supabase', 'Supabase', []), type: 'service', source: 'Repo scan' };
+  const read = {
+    ...card(cardId(2), 'supabase', 'Supabase', []),
+    linked: { provider: 'supabase', account: 'org_acme', project: 'abcdefghijklmnopqrst' },
+  };
+  engine(on, [], { ...withCards([found], [read]), connects: CONNECTS, status: status('not_read') });
+  const filled: string[] = [];
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  await ui.press({ key: `connect-${cardId(1)}` });
+  expect(filled).toEqual(['Connect my Supabase to Flashlit']);
+  expect(await ui.find({ type: 'Button', key: `connect-${cardId(2)}` })).toBeUndefined();
+  await ui.unmount();
+});
+
+test('signs in the CLI of the provider the status is of, and names it', async ($, on) => {
+  const runs: string[][] = [];
+  const own = {
+    ...card(cardId(1), 'supabase', 'Supabase', []),
+    linked: { provider: 'supabase', account: 'org_acme', project: 'abcdefghijklmnopqrst' },
+  };
+  engine(on, runs, {
+    ...withCards([own]),
+    connects: CONNECTS,
+    accounts: { supabase: 'org_acme' },
+    status: {
+      state: 'signed_out',
+      action: 'sign_in',
+      text: 'Your Supabase CLI is signed out',
+      readAt: null,
+      provider: 'supabase',
+      name: 'Supabase',
+      names: ['Supabase', 'Vercel'],
+    },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect((await ui.find({ type: 'Button', key: 'action' }))?.props.label).toBe('Sign in to Supabase');
+  await ui.press({ key: 'nav-home' });
+  expect((await ui.find({ type: 'Button', key: `connect-${cardId(1)}` }))?.props.label).toBe('Sign in');
+  await ui.press({ key: `connect-${cardId(1)}` });
+  expect(runs.some((argv) => argv[2] === 'login' && argv[3] === 'supabase')).toBe(true);
+  await ui.unmount();
+});
+
 test('offers nothing to connect in the row of a connected service', async ($, on) => {
   engine(on, [], withCards([card(cardId(1), 'vercel', 'Vercel', [], ACME), { ...FOUND_VERCEL, serviceId: cardId(2) }]));
   await started($);

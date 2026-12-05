@@ -151,11 +151,11 @@ export function urgent(problem, sentAt, now = Date.now()) {
 /**
  * A reading that failed, as its problem and the words its status says. A failure of this plugin's own,
  * such as a CLI answer it can't read, is on Flashlit's side too, and is tried again.
- * @param {unknown} error
+ * @param {unknown} error @param {string} [provider] the provider's name, as its recipe gives it
  * @returns {{ problem: Problem, message: string }}
  */
-export function failure(error) {
-  if (error instanceof Refusal) return { problem: error.problem, message: saidWithNext(error.problem) };
+export function failure(error, provider = 'Vercel') {
+  if (error instanceof Refusal) return { problem: error.problem, message: saidWithNext(error.problem, provider) };
   const words = error instanceof Error ? error.message : 'The reading stopped.';
   return { problem: { class: 'on_us', reason: 'reader', domain: 'computer' }, message: `${words} ${NEXT.on_us}` };
 }

@@ -1,0 +1,96 @@
+{
+  "id": "supabase",
+  "name": "Supabase",
+  "cli": "supabase",
+  "minimumVersion": "3.5.0",
+  "install": "npm install --global supabase",
+  "signIn": {
+    "args": ["login"],
+    "host": "supabase.com",
+    "terminal": true
+  },
+  "env": {
+    "clear": ["SUPABASE_"],
+    "set": { "SUPABASE_TELEMETRY_DISABLED": "1", "DO_NOT_TRACK": "1", "SUPABASE_NO_UPDATE_NOTIFIER": "1" }
+  },
+  "errors": {
+    "signedOut": "access token not provided|AccessTokenRequiredError|invalid access token|access token is invalid or has expired",
+    "status": "status (\\d{3}):",
+    "none": "entitlement_required"
+  },
+  "always": ["--output-format", "json", "--agent", "no", "--workdir", "{folder}"],
+  "refuse": [
+    "--reveal",
+    "--profile",
+    "--workdir",
+    "--debug",
+    "--experimental",
+    "--yes",
+    "--dns-resolver",
+    "--network-id",
+    "--project-ref",
+    "--wizard",
+    "--log-level",
+    "-o",
+    "--output"
+  ],
+  "accounts": {
+    "list": { "read": "organizations", "at": "organizations", "id": "slug", "name": "name", "slug": "slug" }
+  },
+  "words": { "account": "organization" },
+  "resources": "projects",
+  "sends": "with their status, region and custom domain, and their API keys: names, types and dates, never their values",
+  "yes": 1,
+  "reads": [
+    {
+      "name": "organizations",
+      "why": "the organizations the CLI sees, by slug and name",
+      "command": ["orgs", "list"],
+      "items": "organizations",
+      "keep": { "organizations": [{ "slug": true, "name": true }] }
+    },
+    {
+      "name": "login",
+      "why": "the ID of the person the CLI is signed in as, to tell one login from another, never their email",
+      "command": ["whoami"],
+      "keep": { "id": true }
+    },
+    {
+      "name": "projects",
+      "why": "every project of the organization: its name, region, status and when it was made",
+      "command": ["projects", "list"],
+      "items": "projects",
+      "owner": "organization_slug",
+      "keep": {
+        "projects": [
+          {
+            "ref": true,
+            "organization_slug": true,
+            "name": true,
+            "region": true,
+            "created_at": true,
+            "status": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "api keys",
+      "why": "each project's API keys: name, type, the prefix Supabase shows and when each was made, never a value",
+      "each": "projects",
+      "command": ["projects", "api-keys", "--remote={item.ref}"],
+      "keep": {
+        "keys": [{ "id": true, "name": true, "type": true, "prefix": true, "inserted_at": true }]
+      },
+      "secrets": ["keys[].api_key", "keys[].hash", "keys[].secret_jwt_template"]
+    },
+    {
+      "name": "custom domain",
+      "why": "each project's custom domain, and how far its setup is",
+      "each": "projects",
+      "later": true,
+      "command": ["domains", "get", "--remote={item.ref}"],
+      "keep": { "custom_hostname": true, "status": true }
+    }
+  ]
+}

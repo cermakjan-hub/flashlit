@@ -1,17 +1,15 @@
 // @ts-check
 // The setup's steps, as the panel shows them while it runs (ADR 0088): each one done, under way or
-// still to come, with a line of what happened; and the scan's answer, with what it found as rows and
-// the one question before anything leaves. It keeps them in the panel's file and sends nothing.
+// still to come, with a line of what happened; and the scan's answer, with what it found as rows, a
+// question about each provider found that connects through its CLI, and the one question before
+// anything leaves. It keeps them in the panel's file and sends nothing.
 
 import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
-import { recipe } from './read.mjs';
+import { hasRecipe, recipe, recipeIds, words } from './recipe.mjs';
+import { CATALOG } from './scan.mjs';
 import { sharedToo } from './yes.mjs';
-
-/** The provider a line names while it is about one: Vercel, the only one with a recipe today. */
-const VERCEL = recipe('vercel');
-const PROVIDER = VERCEL.name;
 
 /**
  * The steps in the order the person meets them (round 5): each service found that connects through a
@@ -121,74 +119,120 @@ export const toCome = () => ({
 });
 
 /**
- * Looks through the repo here and answers what it found, as rows. It runs no CLI and sends nothing.
- * A service found that connects through a CLI is asked about next, on its own (`connect_cli`, round
- * 5); without one, the one question before anything leaves comes straight away (ADR 0081, ADR 0088).
- * `said` keeps Vercel when the person said the app runs on it.
- * @param {{ data: string, root: string, key: string, connected: boolean, said?: boolean }} options
+ * The question about connecting one provider through its CLI, asked on its own (round 5).
+ * @param {any} found the provider's recipe
  */
-export function scanAnswer({ data, root, key, connected, said = false }) {
+const connectAsk = (found) => {
+  const { name } = found;
+  const signIn = found.signIn?.terminal
+    ? "If the CLI is signed out, I'll give you the command that signs it in."
+    : `If the CLI is signed out, ${name}'s sign-in opens in your browser first.`;
+  return {
+    id: String(found.id),
+    name: String(name),
+    ask: `Connect ${name} through your ${name} CLI? It reads your ${name} ${words(found).account} on this computer, and nothing is shared before you approve it. ${signIn}`,
+  };
+};
+
+/** The providers this repo's scan found, or the person named, that the person chose to connect. @param {any} scanned */
+export const chosen = (scanned) =>
+  /** @type {string[]} */ (scanned?.connectable ?? []).filter((/** @type {string} */ id) => scanned.connect?.[id]);
+
+/**
+ * That none of the providers with a recipe is in the repo, worded for one, two or more of them.
+ * @param {string[]} names
+ */
+export function noneHere(names) {
+  const why = 'so nothing connects from this computer.';
+  if (names.length === 1) {
+    return `${String(names[0])} isn't in this repo, ${why} If this app runs on ${String(names[0])}, say so.`;
+  }
+  if (names.length === 2) {
+    return `Neither ${String(names[0])} nor ${String(names[1])} is in this repo, ${why} If this app runs on either, say so.`;
+  }
+  const most = names.slice(0, -1).join(', ');
+  return `None of ${most} or ${String(names.at(-1))} is in this repo, ${why} If this app runs on one of them, say so.`;
+}
+
+/**
+ * Looks through the repo here and answers what it found, as rows. It runs no CLI and sends nothing.
+ * Each service found that connects through a CLI, one with a recipe, is asked about next, on its own
+ * (`connect_cli`, round 5); without one, the one question before anything leaves comes straight away
+ * (ADR 0081, ADR 0088). `said` names the providers the person said the app runs on.
+ * @param {{ data: string, root: string, key: string, connected: boolean, said?: string[] }} options
+ */
+export function scanAnswer({ data, root, key, connected, said = [] }) {
   const report = detect(root);
-  const found = report.findings.some((finding) => finding.service === 'vercel');
-  const connectable = found || said || Boolean(local.panelFile(data).scanned[key]?.saidVercel);
+  const found = [
+    ...new Set(report.findings.flatMap((finding) => (hasRecipe(finding.service) ? [finding.service] : []))),
+  ];
+  const before = /** @type {string[]} */ (local.panelFile(data).scanned[key]?.said ?? []);
+  const told = [...new Set([...said, ...before])].filter((id) => hasRecipe(id) && !found.includes(id));
   // One row a service: where the repo shows it most surely, the file quoted and cut short, and how it
   // joins. A link to the provider's project or a config file says more than a package or a setting.
-  const rows = report.findings.map((finding) => {
-    const first = [...finding.evidence].sort((a, b) => strength(a.signal) - strength(b.signal))[0];
-    return {
-      name: plain(finding.name),
-      kind: finding.kind,
-      file: first ? shown(first.path, 60) : null,
-      line: first?.line ?? null,
-      joins: finding.service === 'vercel' ? 'cli' : 'card',
-    };
-  });
-  if (!found && connectable) rows.unshift({ name: 'Vercel', kind: 'hosting', file: null, line: null, joins: 'cli' });
-  // Vercel is read only once the person chooses to connect it (`usesVercel`), on its own prompt.
+  const rows = [
+    ...told.map((id) => ({
+      name: plain(recipe(id).name),
+      kind: String(CATALOG.find((/** @type {any} */ rule) => rule.id === id)?.kind ?? 'service'),
+      file: null,
+      line: null,
+      joins: 'cli',
+      provider: id,
+    })),
+    ...report.findings.map((finding) => {
+      const first = [...finding.evidence].sort((a, b) => strength(a.signal) - strength(b.signal))[0];
+      return {
+        name: plain(finding.name),
+        kind: finding.kind,
+        file: first ? shown(first.path, 60) : null,
+        line: first?.line ?? null,
+        joins: hasRecipe(finding.service) ? 'cli' : 'card',
+        ...(hasRecipe(finding.service) ? { provider: finding.service } : {}),
+      };
+    }),
+  ];
+  const connectable = [...told, ...found];
+  // A provider is read only once the person chooses to connect it (`connect`), on its own prompt.
   local.updatePanelFile(data, (file) => ({
     ...file,
-    scanned: {
-      ...file.scanned,
-      [key]: {
-        usesVercel: false,
-        connectable,
-        saidVercel: !found && connectable,
-        rows,
-        at: new Date().toISOString(),
-        vercelTokens: [],
-      },
-    },
+    scanned: { ...file.scanned, [key]: { connectable, said: told, connect: {}, rows, at: new Date().toISOString() } },
   }));
   const names = rows.map((row) => row.name);
-  const say = [
-    'I scanned this repo on this computer, and sent nothing.',
-    connectable
-      ? found
-        ? 'Vercel can connect through your Vercel CLI, if you want.'
-        : 'Vercel, as you said, can connect through your Vercel CLI, if you want.'
-      : "Vercel isn't in this repo, so nothing connects from this computer. If this app runs on Vercel, say so.",
-  ].join('\n');
+  const each = connectable.map((id) => {
+    const { name } = recipe(id);
+    return `${name}${told.includes(id) ? ', as you said,' : ''} can connect through your ${name} CLI, if you want.`;
+  });
+  const none = noneHere(recipeIds().map((id) => String(recipe(id).name)));
+  const say = ['I scanned this repo on this computer, and sent nothing.', ...(each.length > 0 ? each : [none])].join(
+    '\n',
+  );
   // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
   if (!connected) return { say, next: 'connect', services: rows };
   step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
     rows,
-    without: connectable ? [] : ['providers', 'tokens'],
+    without: connectable.length > 0 ? [] : ['providers', 'tokens'],
   });
-  if (!connectable) return { say, services: rows, ...sendQuestion(data, key) };
-  step(data, 'providers', 'now', `Connect ${PROVIDER}? Answer in the chat`);
+  return { say, services: rows, ...nextQuestion(data, key) };
+}
+
+/**
+ * What the setup asks next: about each provider found that the person hasn't answered about yet, on
+ * its own, or, once they all are, the one question before anything leaves.
+ * @param {string} data @param {string} key
+ */
+export function nextQuestion(data, key) {
+  const scanned = local.panelFile(data).scanned[key];
+  const open = /** @type {string[]} */ (scanned?.connectable ?? []).filter(
+    (/** @type {string} */ id) => scanned.connect?.[id] === undefined,
+  );
+  if (open.length === 0) return sendQuestion(data, key);
+  const names = open.map((id) => recipe(id).name);
+  step(data, 'providers', 'now', `Connect ${list(names)}? Answer in the chat`);
   return {
-    say,
     next: 'connect_cli',
-    services: rows,
-    preview: foundList(rows),
+    preview: foundList(Array.isArray(scanned?.rows) ? scanned.rows : []),
     // Each service that connects through a CLI, asked about on its own (round 5).
-    connectable: [
-      {
-        id: 'vercel',
-        name: PROVIDER,
-        ask: `Connect ${PROVIDER} through your ${PROVIDER} CLI? It reads your ${PROVIDER} team on this computer, and nothing is shared before you approve it. If the CLI is signed out, ${PROVIDER}'s sign-in opens in your browser first.`,
-      },
-    ],
+    connectable: open.map((id) => connectAsk(recipe(id))),
   };
 }
 
@@ -199,7 +243,7 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
  */
 export function sendQuestion(data, key) {
   const scanned = local.panelFile(data).scanned[key];
-  const usesVercel = Boolean(scanned?.usesVercel);
+  const reads = chosen(scanned).map(recipe);
   const rows =
     /** @type {{ name: string, kind: string, file: string | null, line: number | null, joins: string }[]} */ (
       Array.isArray(scanned?.rows) ? scanned.rows : []
@@ -208,19 +252,19 @@ export function sendQuestion(data, key) {
   step(data, 'answer', 'now', 'Review what is shared, and answer in the chat');
   const sends = [
     "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
-    ...(usesVercel
-      ? [
-          `Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, ${VERCEL.sends}.`,
-          ...sharedToo(VERCEL).map((line) => `And ${line}.`),
-        ]
-      : []),
+    ...reads.flatMap((each) => {
+      const { account, resources } = words(each);
+      return [
+        `Your ${each.name} ${account}, read through your ${each.name} CLI: all of its ${resources}, not only this repo's, ${each.sends}.`,
+        ...sharedToo(each).map((line) => `And ${line}.`),
+      ];
+    }),
   ];
   const which = names.length > 0 ? ` (${list(names)})` : '';
+  const accounts = reads.map((each) => `your ${each.name} ${words(each).account}`);
   return {
     next: 'confirm_send',
-    confirm: usesVercel
-      ? `Share this repo's scan${which} and your Vercel team with Flashlit?`
-      : `Share this repo's scan${which} with Flashlit?`,
+    confirm: `Share this repo's scan${which}${accounts.length > 0 ? ` and ${list(accounts)}` : ''} with Flashlit?`,
     sends,
     preview: [foundList(rows), '', '**What is shared, on your yes:**', ...sends.map((line) => `- ${line}`)].join('\n'),
   };
@@ -242,42 +286,49 @@ const foundList = (rows) =>
   ].join('\n');
 
 /**
- * The person's answer about connecting a service's CLI: `connect` keeps it in what the send reads, and
- * `skip` leaves it out. Today Vercel is the only one.
- * @param {string} data @param {string} key @param {boolean} chosen
+ * The person's answer about connecting a provider's CLI: `connect` keeps it in what the send reads, and
+ * `skip` leaves it out.
+ * @param {string} data @param {string} key @param {string} id @param {boolean} connect
  */
-export function chooseCli(data, key, chosen) {
-  local.updatePanelFile(data, (file) =>
-    file.scanned[key]
-      ? { ...file, scanned: { ...file.scanned, [key]: { ...file.scanned[key], usesVercel: chosen } } }
-      : file,
-  );
-  if (chosen) step(data, 'providers', 'now', `Connecting ${PROVIDER} through your ${PROVIDER} CLI`, { without: [] });
-  else step(data, 'providers', 'done', `${PROVIDER} was skipped`, { without: ['tokens'] });
+export function chooseCli(data, key, id, connect) {
+  local.updatePanelFile(data, (file) => {
+    const scanned = file.scanned[key];
+    if (!scanned) return file;
+    const connectable = scanned.connectable?.includes(id) ? scanned.connectable : [...(scanned.connectable ?? []), id];
+    const changed = { ...scanned, connectable, connect: { ...scanned.connect, [id]: connect } };
+    return { ...file, scanned: { ...file.scanned, [key]: changed } };
+  });
+  const { name } = recipe(id);
+  const any = chosen(local.panelFile(data).scanned[key]).length > 0;
+  if (connect) step(data, 'providers', 'now', `Connecting ${name} through your ${name} CLI`, { without: [] });
+  else step(data, 'providers', 'done', `${name} was skipped`, { without: any ? [] : ['tokens'] });
 }
 
 /**
- * Keeps the Vercel team a question in this repo names, and how far its yes goes (`yes.mjs`). Its yes
- * sends that team's reading and no other: one reading waits on the computer, and another repo may have
- * put its own team's in its place. `setup` is the setup's own question, and `read` the one `read` asks.
- * @param {string} data @param {string} key @param {'setup' | 'read'} question @param {string | null} team
- * @param {number} yes
+ * Keeps the provider's account a question in this repo names, and how far its yes goes (`yes.mjs`). Its
+ * yes sends that account's reading and no other: one reading of a provider waits on the computer, and
+ * another repo may have put its own account's in its place. `setup` is the setup's own question, and
+ * `read` the one `read` asks.
+ * @param {string} data @param {string} key @param {'setup' | 'read'} question @param {string} id
+ * @param {string | null} account @param {number} yes
  */
-export const askAbout = (data, key, question, team, yes) =>
+export const askAbout = (data, key, question, id, account, yes) =>
   local.updatePanelFile(data, (file) => ({
     ...file,
-    asked: { ...file.asked, [key]: { ...file.asked[key], [question]: { team, yes } } },
+    asked: {
+      ...file.asked,
+      [key]: { ...file.asked[key], [question]: { ...file.asked[key]?.[question], [id]: { account, yes } } },
+    },
   }));
 
 /**
- * That team's ID, or null when the question named none, and how far its yes goes: 1 for a question from
- * before yeses were numbered, kept as the team alone.
- * @param {string} data @param {string} key @param {'setup' | 'read'} question
- * @returns {{ team: string | null, yes: number }}
+ * That account's ID, or null when the question named none, and how far its yes goes.
+ * @param {string} data @param {string} key @param {'setup' | 'read'} question @param {string} id
+ * @returns {{ account: string | null, yes: number }}
  */
-export const askedAbout = (data, key, question) => {
-  const asked = local.panelFile(data).asked[key]?.[question] ?? null;
-  return local.isObject(asked) ? { team: asked.team ?? null, yes: asked.yes ?? 1 } : { team: asked, yes: 1 };
+export const askedAbout = (data, key, question, id) => {
+  const asked = local.panelFile(data).asked[key]?.[question]?.[id];
+  return local.isObject(asked) ? { account: asked.account ?? null, yes: asked.yes ?? 1 } : { account: null, yes: 1 };
 };
 
 /** How surely a kind of evidence shows a service, surest first. @param {string} signal */

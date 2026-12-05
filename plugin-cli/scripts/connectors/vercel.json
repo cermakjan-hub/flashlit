@@ -2,17 +2,47 @@
   "id": "vercel",
   "name": "Vercel",
   "cli": "vercel",
-  "minimumVersion": "65.2.0",
+  "minimumVersion": "65.11.0",
   "install": "npm install --global vercel",
-  "signIn": { "args": ["login"], "host": "vercel.com" },
+  "signIn": {
+    "args": ["login"],
+    "host": "vercel.com",
+    "starts": "no existing credentials found|starting login flow|/oauth/device"
+  },
   "env": {
     "clear": ["VERCEL_", "NOW_", "__VERCEL_"],
     "set": { "__VERCEL_NATIVE_DOWNLOAD": "0", "VERCEL_TELEMETRY_DISABLED": "1", "NO_COLOR": "1", "FORCE_COLOR": "0" }
   },
-  "api": { "args": ["api"], "flags": ["--raw"] },
+  "errors": {
+    "signedOut": "not (?:logged|signed) in|no existing credentials|please log ?in|run [`'\"]?[a-z-]+ login|login_required",
+    "status": "\\((\\d{3})\\)\\s*$"
+  },
+  "api": {
+    "args": ["api"],
+    "method": ["--method", "GET"],
+    "flags": ["--raw"],
+    "paginate": { "flags": ["--paginate"], "prints": "one list" }
+  },
   "always": ["--non-interactive"],
-  "team": "team_",
-  "accounts": { "list": "teams", "personal": "user" },
+  "refuse": [
+    "--paginate",
+    "--cwd",
+    "-Q",
+    "--global-config",
+    "-A",
+    "--local-config",
+    "--dangerously-skip-permissions",
+    "--generate",
+    "--spec-url",
+    "--refresh",
+    "--changelog"
+  ],
+  "accounts": {
+    "list": { "read": "teams", "at": "teams", "id": "id", "name": "name", "slug": "slug" },
+    "personal": { "read": "user", "at": "user", "id": "id", "name": "username", "slug": "username" }
+  },
+  "words": { "account": "team", "personal": "account", "keys": "tokens" },
+  "resources": "projects",
   "sends": "with their deploys, domains, visitors, usage and costs, and its API keys (Vercel calls them tokens): their names, scopes and dates, never their values",
   "yes": 2,
   "more": {
@@ -66,7 +96,7 @@
       "name": "projects",
       "why": "every project: its name, framework, Git repository and production branch",
       "api": "/v10/projects",
-      "query": { "limit": "100", "teamId": "{team}" },
+      "query": { "limit": "100", "teamId": "{account}" },
       "page": { "all": "projects" },
       "items": "projects",
       "keep": {
@@ -86,7 +116,7 @@
       "why": "each project's latest production deploy: its state, time and address",
       "each": "projects",
       "api": "/v7/deployments",
-      "query": { "projectId": "{item.id}", "target": "production", "limit": "1", "teamId": "{team}" },
+      "query": { "projectId": "{item.id}", "target": "production", "limit": "1", "teamId": "{account}" },
       "keep": {
         "deployments": [
           { "uid": true, "url": true, "readyState": true, "state": true, "createdAt": true, "created": true }
@@ -98,7 +128,7 @@
       "why": "each project's domain names, and whether each is verified",
       "each": "projects",
       "api": "/v9/projects/{item.id}/domains",
-      "query": { "limit": "100", "teamId": "{team}" },
+      "query": { "limit": "100", "teamId": "{account}" },
       "items": "domains",
       "keep": { "domains": [{ "name": true, "verified": true, "redirect": true }] }
     },
@@ -107,7 +137,7 @@
       "why": "the team's domains: until when each is paid, whether it renews by itself, when it was bought, and its nameservers",
       "yes": 2,
       "api": "/v5/domains",
-      "query": { "limit": "100", "teamId": "{team}" },
+      "query": { "limit": "100", "teamId": "{account}" },
       "page": { "all": "domains" },
       "items": "domains",
       "keep": {
@@ -131,7 +161,7 @@
       "each": "account domains",
       "where": ["renew", "expiresAt"],
       "api": "/v1/registrar/domains/{item.name}/price",
-      "query": { "teamId": "{team}" },
+      "query": { "teamId": "{account}" },
       "keep": { "years": true, "renewalPrice": true }
     },
     {
@@ -142,7 +172,7 @@
       "each": "domains",
       "notUnder": ["vercel.app", "now.sh"],
       "api": "/v6/domains/{item.name}/config",
-      "query": { "teamId": "{team}" },
+      "query": { "teamId": "{account}" },
       "keep": { "misconfigured": true }
     },
     {
@@ -151,7 +181,7 @@
       "yes": 2,
       "later": true,
       "api": "/v8/certs",
-      "query": { "limit": "100", "teamId": "{team}" },
+      "query": { "limit": "100", "teamId": "{account}" },
       "page": { "all": "certs" },
       "keep": { "certs": [{ "cns": [true], "expiresAt": true, "autoRenew": true }] }
     },
@@ -161,13 +191,18 @@
       "later": true,
       "each": "projects",
       "api": "/v7/deployments",
-      "query": { "projectId": "{item.id}", "since": "{since}", "until": "{until}", "limit": "100", "teamId": "{team}" },
+      "query": {
+        "projectId": "{item.id}",
+        "since": "{since}",
+        "until": "{until}",
+        "limit": "100",
+        "teamId": "{account}"
+      },
       "page": { "all": "deployments" },
       "keep": {
         "deployments": [
           {
             "uid": true,
-            "url": true,
             "readyState": true,
             "state": true,
             "createdAt": true,
@@ -190,7 +225,7 @@
         "since": "{since}",
         "until": "{until}",
         "limit": "100",
-        "teamId": "{team}"
+        "teamId": "{account}"
       },
       "keep": { "data": [{ "timestamp": true, "pageviews": true, "visitors": true }] }
     },
@@ -199,7 +234,7 @@
       "why": "billed quantities and costs a day, by project and service, summed here line by line",
       "later": true,
       "api": "/v1/billing/charges",
-      "query": { "from": "{sinceIso}", "to": "{untilIso}", "teamId": "{team}" },
+      "query": { "from": "{sinceIso}", "to": "{untilIso}", "teamId": "{account}" },
       "lines": true,
       "keep": {
         "ChargePeriodStart": true,
@@ -227,6 +262,7 @@
       "name": "costs",
       "why": "the billing period's costs a day, as Vercel computes them",
       "command": [
+        "billing",
         "usage",
         "--json",
         "--breakdown",
@@ -236,7 +272,7 @@
         "--until",
         "{today}",
         "--scope",
-        "{team}"
+        "{account}"
       ],
       "keep": {
         "costUnit": true,

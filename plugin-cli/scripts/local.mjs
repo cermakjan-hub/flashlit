@@ -1,13 +1,17 @@
 // @ts-check
-// What the plugin keeps on this computer, all in its own data folder (ADR 0081):
-//   reader.json         the Flashlit address and this computer's key for its organization; secret, mode 0600
-//   reader-state.json   when each provider was last read or tried, and a problem to say once
-//   panel-summary.json  what the panel shows: names and numbers, never a key or a value
-//   reading.json        a reading kept until the person's yes
-//   reading-later.json  the kept reading's `later` steps: the background run's process, and when done
-//   repo-choices.json   a repo the person said has no Vercel project
-//   reader.lock         one background reading at a time
-//   cli-login.*         the Vercel CLI's own sign-in while it runs
+// What the plugin keeps on this computer, all in its own data folder (ADR 0081), a provider's files
+// by its recipe's ID:
+//   reader.json              the Flashlit address and this computer's key for its organization; secret, mode 0600
+//   reader-state.json        when each provider was last read or tried, and a problem to say once
+//   panel-summary.json       what the panel shows: names and numbers, never a key or a value
+//   reading-<id>.json        a provider's reading kept until the person's yes
+//   reading-later-<id>.json  the kept reading's `later` steps: the background run's process, and when done
+//   reading-ahead-<id>.json  the setup's background reading of the provider while it runs
+//   repo-choices.json        a repo the person said has no project at a provider
+//   reader.lock              one background reading at a time
+//   cli-login-<id>.*         a provider's CLI's own sign-in while it runs
+// Version 0.10 kept Vercel's reading as `reading.json`, and its parts of the panel's file in shapes of
+// its own; they are read once and written as today's.
 // It reads two files of Claude Code's, `settings.json` and `plugins/known_marketplaces.json`, for
 // auto-update, and writes one key of `settings.json` on the person's click. Nothing else.
 
@@ -123,8 +127,37 @@ export function updateRun(folder, id, change) {
   writeJson(join(folder, 'reader-state.json'), { providers: { ...providers, [id]: run } });
 }
 
+/** The files of one provider's reading, by its recipe's ID. @param {string} id */
+export const readingFiles = (id) => ({
+  kept: `reading-${id}.json`,
+  later: `reading-later-${id}.json`,
+  ahead: `reading-ahead-${id}.json`,
+  login: `cli-login-${id}`,
+});
+
+/** Version 0.10's reading files, Vercel's alone then, under today's names, once. @param {string} folder */
+export function moveOldReadings(folder) {
+  const files = readingFiles('vercel');
+  /** @type {[string, string][]} */
+  const moves = [
+    ['reading.json', files.kept],
+    ['reading-later.json', files.later],
+  ];
+  for (const [old, now] of moves) {
+    try {
+      if (existsSync(join(folder, old)) && !existsSync(join(folder, now)))
+        renameSync(join(folder, old), join(folder, now));
+    } catch {
+      // Read again on the next run.
+    }
+  }
+  rmQuietly(join(folder, 'reading-ahead.json'));
+}
+
 // `skipped`: the repos the person told the panel not to set up, by repo key (round 6). `asked`: the
-// Vercel team each repo's questions named, whose reading their yes sends (`setup.mjs`, `askAbout`).
+// account of each provider each repo's questions named, whose reading their yes sends (`setup.mjs`,
+// `askAbout`). `scanned`: what each repo's scan found, and the providers the person chose to connect.
+// `repos`: each repo's project in Flashlit, and the resources linked to it, by provider.
 const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scanned', 'answers', 'skipped', 'asked']);
 
 /**
@@ -141,6 +174,41 @@ export function panelFile(folder) {
     setup: isObject(file) && isObject(file.setup) ? file.setup : null,
   };
   for (const part of PANEL_PARTS) kept[part] = isObject(file) && isObject(file[part]) ? file[part] : {};
+  return byProvider(kept);
+}
+
+/**
+ * The panel file's parts in today's shapes, which key what is about a provider by its ID. Version 0.10
+ * knew only Vercel, by name; a part in its shape is read this way, and written so on the next change.
+ * @param {Record<string, any>} kept @returns {Record<string, any>}
+ */
+function byProvider(kept) {
+  for (const [key, scan] of Object.entries(kept.scanned)) {
+    if (!isObject(scan) || !('usesVercel' in scan)) continue;
+    const { usesVercel, connectable, saidVercel, vercelTokens: _, ...rest } = scan;
+    const rows = Array.isArray(rest.rows) ? rest.rows : [];
+    kept.scanned[key] = {
+      ...rest,
+      rows: rows.map((row) => (isObject(row) && row.joins === 'cli' ? { provider: 'vercel', ...row } : row)),
+      connectable: connectable ? ['vercel'] : [],
+      said: saidVercel ? ['vercel'] : [],
+      connect: usesVercel ? { vercel: true } : {},
+    };
+  }
+  for (const questions of Object.values(kept.asked)) {
+    if (!isObject(questions)) continue;
+    for (const [question, asked] of Object.entries(questions)) {
+      // 0.10 kept the team, or before that the team alone, with no provider.
+      if (isObject(asked) && !('team' in asked) && !('yes' in asked)) continue;
+      const old = isObject(asked) ? asked : { team: asked };
+      questions[question] = { vercel: { account: old.team ?? null, yes: old.yes ?? 1 } };
+    }
+  }
+  for (const [key, repo] of Object.entries(kept.repos)) {
+    if (!isObject(repo) || !Array.isArray(repo.vercel)) continue;
+    const { vercel, ...rest } = repo;
+    kept.repos[key] = { ...rest, linked: { ...rest.linked, vercel } };
+  }
   return kept;
 }
 
@@ -150,30 +218,31 @@ export function updatePanelFile(folder, change) {
 }
 
 /**
- * Marks the Vercel projects a send or a pick just put in a Flashlit project, in what this computer
+ * Marks the provider's resources a send or a pick just put in a Flashlit project, in what this computer
  * keeps of the reading's answer, which came before the scan made the project.
- * @param {string} folder @param {string[]} ids @param {{ name: string, url: string }} project
+ * @param {string} folder @param {string} id @param {string[]} ids @param {{ name: string, url: string }} project
  */
-export const markFiled = (folder, ids, project) =>
+export const markFiled = (folder, id, ids, project) =>
   updatePanelFile(folder, (file) => {
-    const kept = file.answers.vercel;
+    const kept = file.answers[id];
     if (!kept?.resources) return file;
     const resources = kept.resources.map((/** @type {any} */ each) =>
       ids.includes(String(each.externalId)) ? { ...each, project: { name: project.name, url: project.url } } : each,
     );
-    return { ...file, answers: { ...file.answers, vercel: { ...kept, resources } } };
+    return { ...file, answers: { ...file.answers, [id]: { ...kept, resources } } };
   });
 
-/** @param {string} folder @param {string} remote */
-export function noVercelFor(folder, remote) {
+/** Whether the person said this repo has no project at the provider. @param {string} folder @param {string} remote @param {string} id */
+export function noneAt(folder, remote, id) {
   const choices = readJson(join(folder, 'repo-choices.json'));
-  return isObject(choices) && isObject(choices[remote]) && choices[remote].vercel === 'none';
+  return isObject(choices) && isObject(choices[remote]) && choices[remote][id] === 'none';
 }
 
-/** @param {string} folder @param {string} remote */
-export function rememberNoVercel(folder, remote) {
+/** @param {string} folder @param {string} remote @param {string} id */
+export function rememberNone(folder, remote, id) {
   const choices = readJson(join(folder, 'repo-choices.json'));
-  writeJson(join(folder, 'repo-choices.json'), { ...(isObject(choices) ? choices : {}), [remote]: { vercel: 'none' } });
+  const all = isObject(choices) ? choices : {};
+  writeJson(join(folder, 'repo-choices.json'), { ...all, [remote]: { ...all[remote], [id]: 'none' } });
 }
 
 const LOCK_FOR_MS = 30 * 60_000;

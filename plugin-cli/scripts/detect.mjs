@@ -141,10 +141,22 @@ export function detect(root) {
       envVars: usages(references.filter((reference) => names.includes(reference.name))).slice(0, 100),
     });
   }
-  const vercel = scanned.linked.filter((hit) => hit.rule.id === 'vercel').sort((a, b) => a.path.localeCompare(b.path));
-  const project = vercel.find((hit) => hit.kind === 'project' && !looksSecret(hit.id));
+  // Each provider's project its files name, the first by path: Flashlit matches the repo to it.
+  const projects = scanned.linked
+    .filter((hit) => hit.kind === 'project' && !looksSecret(hit.id))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const linked = [...new Set(projects.map((hit) => String(hit.rule.id)))]
+    .flatMap((provider) => {
+      const first = projects.find((hit) => hit.rule.id === provider);
+      return first ? [{ provider, id: first.id }] : [];
+    })
+    .slice(0, 20);
+  // Vercel's in the fields Flashlit before 0.11 reads.
+  const project = projects.find((hit) => hit.rule.id === 'vercel');
   const org = project
-    ? vercel.find((hit) => hit.kind === 'org' && hit.path === project.path && !looksSecret(hit.id))
+    ? scanned.linked.find(
+        (hit) => hit.rule.id === 'vercel' && hit.kind === 'org' && hit.path === project.path && !looksSecret(hit.id),
+      )
     : undefined;
   return {
     scannerVersion: SCANNER_VERSION,
@@ -155,7 +167,10 @@ export function detect(root) {
       branch: null,
       commit: scanned.commit,
     },
-    linkedIds: project ? { vercelProjectId: project.id, ...(org ? { vercelOrgId: org.id } : {}) } : {},
+    linkedIds: {
+      ...(project ? { vercelProjectId: project.id, ...(org ? { vercelOrgId: org.id } : {}) } : {}),
+      ...(linked.length > 0 ? { linked } : {}),
+    },
     findings: findings.slice(0, 200),
   };
 }

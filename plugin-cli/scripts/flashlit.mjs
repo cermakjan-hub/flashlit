@@ -9,10 +9,11 @@
 //   DELETE /api/reader/key                 revoking this computer's earlier key
 //   POST /api/ingest/cli-reading           a CLI's answers to the read commands its recipe lists, with
 //                                          only the fields the recipe keeps (see connectors/*.json)
-//   POST /api/ingest/scan                  the repo's name, Git address, commit, and each service found
-//                                          with the files, lines and setting names that show it
-//   POST /api/ingest/link | keys | inbox   the person's pick of a Vercel project, a project's tokens, or
-//                                          their answer to a waiting service
+//   POST /api/ingest/scan                  the repo's name, Git address, commit, each provider's project
+//                                          ID its files name, and each service found with the files,
+//                                          lines and setting names that show it
+//   POST /api/ingest/link | keys | inbox   the person's pick of a provider's project, a project's tokens,
+//                                          or their answer to a waiting service
 //   POST /api/ingest/key-choices           where each of the team's tokens belongs, by its ID: its
 //                                          projects or the whole team, why, and a note on what it is for
 //   POST /api/ingest/organization          the organization's new name, on the person's Rename in the
@@ -49,12 +50,12 @@ export function flashlitUrl(/** @type {{ url: string } | null} */ config, env = 
 // and its key's, are problems with a class (`problems.mjs`). Only the code is read, never a message.
 const REFUSED = /** @type {Record<string, string>} */ ({
   no_project: 'This repo has no project in Flashlit yet: send its scan first.',
-  not_found: "That Vercel project isn't in the account I read: read Vercel again, then pick.",
-  in_another_project: 'That Vercel project is in another project already.',
+  not_found: "That project isn't in the account I read: read the account again, then pick.",
+  in_another_project: 'That project is in another Flashlit project already.',
   repo_elsewhere: 'Another project in this organization has this repo already.',
-  no_account: "Flashlit hasn't got this Vercel team yet: read Vercel first.",
-  no_resource: "That Vercel project isn't in the team I read: read Vercel again.",
-  unknown_key: "A token isn't one I read in this team: read Vercel again, then choose.",
+  no_account: "Flashlit hasn't got this account yet: read it first.",
+  no_resource: "That project isn't in the account I read: read the account again.",
+  unknown_key: "A key isn't one I read in this account: read the account again, then choose.",
   no_key_homes: "This Flashlit doesn't keep where tokens belong yet.",
   invalid_key_choices: "Flashlit couldn't take that: a note may be too long, or look like a key.",
   link_failed: "That service couldn't be linked: approve it on the dashboard, where you can pick.",

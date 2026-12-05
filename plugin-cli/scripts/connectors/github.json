@@ -1,0 +1,149 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "cli": "gh",
+  "minimumVersion": "2.88.1",
+  "install": {
+    "win32": "winget install --id GitHub.cli",
+    "darwin": "brew install gh",
+    "page": "https://github.com/cli/cli#installation"
+  },
+  "signIn": {
+    "args": ["auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"],
+    "host": "github.com"
+  },
+  "env": {
+    "clear": ["GH_", "GITHUB_", "DEBUG"],
+    "set": {
+      "GH_PROMPT_DISABLED": "1",
+      "GH_NO_UPDATE_NOTIFIER": "1",
+      "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+      "GH_TELEMETRY": "false",
+      "NO_COLOR": "1"
+    }
+  },
+  "errors": {
+    "signedOut": "please run:\\s+gh auth login",
+    "signedOutExit": 4,
+    "status": "\\(HTTP (\\d{3})\\)",
+    "rateLimited": "API rate limit exceeded|secondary rate limit"
+  },
+  "api": {
+    "args": ["api"],
+    "method": ["--method", "GET"],
+    "flags": [],
+    "paginate": { "flags": ["--paginate", "--slurp"], "prints": "pages" }
+  },
+  "refuse": [
+    "--hostname",
+    "--cache",
+    "-q",
+    "--jq",
+    "--template",
+    "--slurp",
+    "--paginate",
+    "-p",
+    "--preview",
+    "--silent",
+    "-R",
+    "--repo",
+    "--allow-escape-sequences"
+  ],
+  "accounts": {
+    "list": { "read": "organizations", "at": "organizations", "id": "id", "name": "login", "slug": "login" },
+    "personal": { "read": "user", "id": "id", "name": "login", "slug": "login", "always": true }
+  },
+  "words": {
+    "account": "organization",
+    "personal": "account",
+    "keys": "tokens",
+    "resource": "repository",
+    "resources": "repositories"
+  },
+  "resources": ["own repositories", "organization repositories"],
+  "sends": "with their names, visibility, default branch, homepage, last push and main language, and each GitHub Pages site's custom domain",
+  "reads": [
+    {
+      "name": "user",
+      "why": "who gh is signed in as: your own GitHub account",
+      "api": "/user",
+      "keep": { "id": true, "login": true }
+    },
+    {
+      "name": "organizations",
+      "why": "the organizations you're in, by ID and name",
+      "api": "/user/orgs",
+      "query": { "per_page": "100" },
+      "page": { "all": "organizations" },
+      "keep": { "organizations": [{ "id": true, "login": true }] }
+    },
+    {
+      "name": "own repositories",
+      "why": "the repositories your account owns: name, visibility, default branch, homepage, last push and main language",
+      "for": "personal",
+      "api": "/user/repos",
+      "query": { "affiliation": "owner", "per_page": "100" },
+      "page": { "all": "repositories" },
+      "items": "repositories",
+      "keep": {
+        "repositories": [
+          {
+            "id": true,
+            "name": true,
+            "owner": { "login": true },
+            "private": true,
+            "fork": true,
+            "archived": true,
+            "default_branch": true,
+            "homepage": true,
+            "pushed_at": true,
+            "language": true,
+            "has_pages": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "organization repositories",
+      "why": "the organization's repositories: name, visibility, default branch, homepage, last push and main language",
+      "for": "list",
+      "api": "/orgs/{account.slug}/repos",
+      "query": { "type": "all", "per_page": "100" },
+      "page": { "all": "repositories" },
+      "items": "repositories",
+      "keep": {
+        "repositories": [
+          {
+            "id": true,
+            "name": true,
+            "owner": { "login": true },
+            "private": true,
+            "fork": true,
+            "archived": true,
+            "default_branch": true,
+            "homepage": true,
+            "pushed_at": true,
+            "language": true,
+            "has_pages": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Pages site",
+      "why": "the custom domain of each of your repositories' GitHub Pages sites, and whether its certificate is approved",
+      "each": "own repositories",
+      "where": ["has_pages"],
+      "api": "/repos/{item.owner.login}/{item.name}/pages",
+      "keep": { "cname": true, "https_certificate": { "state": true } }
+    },
+    {
+      "name": "organization Pages site",
+      "why": "the custom domain of each of the organization's GitHub Pages sites, and whether its certificate is approved",
+      "each": "organization repositories",
+      "where": ["has_pages"],
+      "api": "/repos/{item.owner.login}/{item.name}/pages",
+      "keep": { "cname": true, "https_certificate": { "state": true } }
+    }
+  ]
+}

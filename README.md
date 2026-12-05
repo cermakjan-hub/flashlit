@@ -1,6 +1,6 @@
 # Flashlit for Claude Code
 
-The Claude Code plugin for [Flashlit](https://flashlit.app), called Stackwarden before. Say "I want to use Flashlit" in a repo: it finds what the repo runs on, reads your Vercel account through the Vercel CLI you're signed in to, and files the repo as a project, with one approval in your browser and no key to paste. A panel beside the chat shows your Flashlit organization.
+The Claude Code plugin for [Flashlit](https://flashlit.app), called Stackwarden before. Say "I want to use Flashlit" in a repo: it finds what the repo runs on, reads your accounts through the CLIs you're signed in to, such as Vercel's and Supabase's, and files the repo as a project, with one approval in your browser and no key to paste. A panel beside the chat shows your Flashlit organization.
 
 What it runs, reads, writes, connects to and sends, each with the file that does it: [plugin-cli/README.md, "What it does on your computer"](plugin-cli/README.md#what-it-does-on-your-computer). The plugin is readable source, with no build step and no third-party packages.
 
