@@ -106,7 +106,7 @@ async function startSignIn(data, cli) {
 function waitFor(found, started, say) {
   if (started.terminal)
     return {
-      say: `Your ${String(found.name)} CLI signs in in a terminal: run \`${started.terminal}\` there, and tell me once it's done.`,
+      say: `Your ${String(found.name)} CLI signs in in a terminal on this computer: run \`${started.terminal}\` there and follow its steps, then tell me once it's done. Away from this computer, skip it for now: "Connect my ${String(found.name)} to Flashlit" connects it later.`,
       next: 'login_terminal',
       provider: String(found.id),
       command: started.terminal,

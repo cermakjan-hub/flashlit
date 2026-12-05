@@ -54,7 +54,7 @@
     "personal": { "read": "user", "id": "id", "name": "login", "slug": "login", "always": true }
   },
   "words": {
-    "account": "organization",
+    "account": "account",
     "personal": "account",
     "keys": "tokens",
     "resource": "repository",

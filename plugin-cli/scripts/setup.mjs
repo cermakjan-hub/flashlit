@@ -125,7 +125,8 @@ export const toCome = () => ({
 const connectAsk = (found) => {
   const { name } = found;
   const signIn = found.signIn?.terminal
-    ? "If the CLI is signed out, I'll give you the command that signs it in."
+    ? // Round 9: the person was away, on Remote Control, and could type nothing into a terminal.
+      'If the CLI is signed out, it signs in in a terminal on this computer, so only while you are at it.'
     : `If the CLI is signed out, ${name}'s sign-in opens in your browser first.`;
   return {
     id: String(found.id),
