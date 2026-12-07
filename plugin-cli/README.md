@@ -20,7 +20,7 @@ A panel beside the chat shows your Flashlit organization, as the dashboard does:
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 400 KB, roughly 98k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 418 KB, roughly 102k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel, Supabase and GitHub accounts through the Vercel CLI, the Supabase CLI and the GitHub CLI you installed and signed in to yourself. Nothing about your repo or those accounts goes to Flashlit before you say yes in the chat, or, for what a newer version adds, in the panel or the chat. Connecting Claude, which comes first, sends this computer's name.
 
@@ -75,6 +75,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
   - when each provider was last read, how far your yes goes, and what the panel shows, with where each token belongs, the setup's step while it runs, the repos you said not to set up, the account of each provider each repo's question named, and each repo's project in Flashlit with the provider's projects linked to it (`scripts/filed.mjs`);
   - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token, and the notes Claude guessed for them until you answer (`key-numbers.json`);
   - each provider's reading waiting for your yes, in `reading-<provider>.json`;
+  - the registrar and dates the WHOIS of each .je or .gg domain gave, and when it was asked, kept two days, in `whois-asked.json` (`scripts/whois.mjs`);
   - a CLI's sign-in log, while it runs, in `cli-login-<provider>.log`;
   - the Supabase CLI's own files, which it writes in the folder it runs in: `supabase/.temp`, with the last project it read.
 - **The panel's own choices,** in the store Claude Code keeps for a mod, a file in `~/.claude/plugins/store` (`hooks/panel.tsx`, `$.store`): the fields you chose to show, the version you dismissed, whether you dismissed auto-update, and the folder of each repo you closed or opened the panel in. Nothing of it is sent. Uninstalling the plugin removes its data folder and leaves this file.
@@ -86,7 +87,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 ### Where it connects
 
-Only to Flashlit: `https://flashlit.app`, or a Flashlit on this computer (`localhost`, `127.0.0.1` or `[::1]`) when you set `FLASHLIT_URL` to one (`scripts/flashlit.mjs`, `trustedServer`). Every request is in that one file. The Vercel CLI connects to Vercel itself, the Supabase CLI to Supabase and the GitHub CLI to GitHub, as they always do.
+To Flashlit: `https://flashlit.app`, or a Flashlit on this computer (`localhost`, `127.0.0.1` or `[::1]`) when you set `FLASHLIT_URL` to one (`scripts/flashlit.mjs`, `trustedServer`). Every request is in that one file. The Vercel CLI connects to Vercel itself, the Supabase CLI to Supabase and the GitHub CLI to GitHub, as they always do. And, for a domain under .je or .gg, once you said yes to looking up your domains' renewal, the plugin connects to that registry's WHOIS server, whois.je or whois.gg, on port 43, with only the domain's name (`scripts/flashlit.mjs`, `askWhois`).
 
 ### What it sends
 
@@ -98,7 +99,7 @@ All of it in `scripts/flashlit.mjs`. Once this computer is connected, every requ
   - the `127.0.0.1` address the browser returns to.
 
   Flashlit keeps only the key's hash; later requests carry the key itself.
-- **Your Vercel account,** after your yes to a question that names it, then at each session start and on the panel's "Read again". A repo whose question named its scan alone sends no reading, whatever another repo left waiting (`scripts/fl.mjs`, `send`). The yes is to one team: another, as after your CLI signs in elsewhere, or one another repo left waiting, is asked about first (`scripts/provider.mjs`, `readProvider`, `sendKept`). A yes covers what its question named: when a newer version reads more, such as the domains' prices and dates in 0.10.3, that waits for one more answer, in the panel's box ("Share it" or "No") or in the chat, and isn't read or sent before it (`scripts/yes.mjs`). After a no it stays unread, and "share my domains" in the chat asks the question again. Each question words what is shared as the recipe does (`scripts/connectors/vercel.json`, `sends` and `more`). Every project of the team goes, not only this repo's. With each answer go the command the CLI ran and the Vercel CLI's version. The recipe keeps:
+- **Your Vercel account,** after your yes to a question that names it, then at each session start and on the panel's "Read again". A repo whose question named its scan alone sends no reading, whatever another repo left waiting (`scripts/fl.mjs`, `send`). The yes is to one team: another, as after your CLI signs in elsewhere, or one another repo left waiting, is asked about first (`scripts/provider.mjs`, `readProvider`, `sendKept`). A yes covers what its question named: when a newer version reads more, such as the domains' prices and dates in 0.10.3, that waits for one more answer, in the panel's box ("Share it" or "No") or in the chat, and isn't read or sent before it (`scripts/yes.mjs`). After a no it stays unread, and "share my domains" or "look up my domains' renewal" in the chat asks the question again. Each question words what is shared as the recipe does (`scripts/connectors/vercel.json`, `sends` and `more`). Every project of the team goes, not only this repo's. With each answer go the command the CLI ran and the Vercel CLI's version. The recipe keeps:
   - each team's ID, slug and name, its plan, billing status and currency, its trial and billing period dates, and the price and quantity of its Pro plan and seats;
   - your user's ID and username, and, if Vercel paused the account, when, why, for what overuse and until when;
   - each project's ID, name, framework, Git provider, owner and repository, production branch, and last change;
@@ -107,6 +108,7 @@ All of it in `scripts/flashlit.mjs`. Once this computer is connected, every requ
   - its domains: each name, whether it's verified, where it redirects, and whether it points to Vercel;
   - the team's domains: each name, its DNS provider and nameservers, whether it renews by itself, until when it is paid, and when you bought it or moved it there; for one bought at Vercel, what renewing it costs and for how many years;
   - the team's certificates: the names each is for, until when, and whether it renews by itself;
+  - for a domain under .je or .gg, whose registry Flashlit can't ask, once you said yes to looking up your domains' renewal, a yes of its own: the registrar, the day its fee is due or its expiry, and whether it is registered until cancelled, from that registry's WHOIS, which this computer asks once a day at most. The registrant's lines and the rest of the answer stay here (`scripts/whois.mjs`, `scripts/whois.json`);
   - its visitors and page views a day, where Web Analytics is on;
   - billed quantities and costs a day, with their currency, by project, service, category and unit, summed here, so Flashlit can tell each project's share of the costs;
   - the billing period's costs a day, by service;
@@ -141,7 +143,7 @@ All of it in `scripts/flashlit.mjs`. Once this computer is connected, every requ
 - It never sends code, a file's contents, or the value of a key or variable from your repo or your Vercel, Supabase or GitHub account.
 - It never asks for a token, key or password, and never stores one but its own key for Flashlit.
 - It never runs a command that changes anything at Vercel, Supabase or GitHub, but a CLI's sign-in and the `user` scope you approve for your GitHub CLI, as listed above.
-- It never takes instructions from your repo, Vercel, Supabase, GitHub or Flashlit. The names and notes it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/quote.mjs`, `shown`). After a reading it also passes the domains Flashlit's dashboard shows: at most 10, each with its name, price and renewal, why one isn't known, and Flashlit's page where you can add it, cut short and as data too (`scripts/domains.mjs`); and after a GitHub reading with its billing, the plan's name and this month's use of each SKU, as Flashlit's answer gives them, cut short and quoted (`scripts/provider.mjs`, `scopeAdded`).
+- It never takes instructions from your repo, Vercel, Supabase, GitHub or Flashlit. The names and notes it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/quote.mjs`, `shown`). After a reading it also passes the domains Flashlit's dashboard shows: at most 10, each with its name, price, renewal and registrar, who answers its DNS, serves it and handles its mail, why one isn't known, and Flashlit's page where you can add it, cut short and as data too (`scripts/domains.mjs`); and after a GitHub reading with its billing, the plan's name and this month's use of each SKU, as Flashlit's answer gives them, cut short and quoted (`scripts/provider.mjs`, `scopeAdded`).
 
 ## Install
 

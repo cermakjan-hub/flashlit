@@ -105,11 +105,12 @@ const at = (value, path) =>
 const readNamed = (recipe, name) => recipe.reads.find((/** @type {any} */ each) => each.name === name);
 
 /**
- * The items an account source of the recipe found in these answers, under its `at`, or the whole
- * answer without one: each of a list's, or the person's own as one.
+ * The items a source of the recipe, such as an account source, found in these answers of its `read`:
+ * under its `at` or the read's `items`, or the whole answer without either; each of a list's, or the
+ * person's own as one.
  * @param {any} recipe @param {any} source @param {Answer[]} answers @returns {any[]}
  */
-function itemsOf(recipe, source, answers) {
+export function itemsOf(recipe, source, answers) {
   const step = readNamed(recipe, source.read);
   const path = source.at ?? step?.items;
   return answersOf(recipe, step, answers).flatMap((answer) => {

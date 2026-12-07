@@ -1,0 +1,35 @@
+{
+  "why": "A domain whose ending has no RDAP that Flashlit's server may ask is looked up here, at its registry's WHOIS, as part of the person's request (ADR 0102). Of the answer, only the lines `keep` names leave this computer. The yes a provider's recipe names in its `whois` says so, in its words for that yes.",
+  "timeout": 3000,
+  "most": 20,
+  "servers": [
+    {
+      "host": "whois.je",
+      "endings": ["je", "co.je", "net.je", "org.je"],
+      "terms": "http://www.channelisles.net/legal/whoisterms",
+      "notFound": "^NOT FOUND$",
+      "keep": {
+        "registrar": { "label": "Registrar", "line": "^[^():]{1,100}(?: \\(https?://[A-Za-z0-9.-]{1,100}/?\\))?$" },
+        "due": {
+          "label": "Relevant dates",
+          "line": "^Registry fee due on \\d{1,2}(?:st|nd|rd|th) [A-Z][a-z]{2,8} each year$"
+        },
+        "status": { "label": "Registration status", "line": "^Registered until cancelled$" }
+      }
+    },
+    {
+      "host": "whois.gg",
+      "endings": ["gg", "co.gg", "net.gg", "org.gg"],
+      "terms": "http://www.channelisles.net/legal/whoisterms",
+      "notFound": "^NOT FOUND$",
+      "keep": {
+        "registrar": { "label": "Registrar", "line": "^[^():]{1,100}(?: \\(https?://[A-Za-z0-9.-]{1,100}/?\\))?$" },
+        "due": {
+          "label": "Relevant dates",
+          "line": "^Registry fee due on \\d{1,2}(?:st|nd|rd|th) [A-Z][a-z]{2,8} each year$"
+        },
+        "status": { "label": "Registration status", "line": "^Registered until cancelled$" }
+      }
+    }
+  ]
+}

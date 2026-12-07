@@ -1,5 +1,6 @@
 // @ts-check
-// The domains the chat names after a reading, from the dashboard's view just read, in its words. They
+// The domains the chat names after a reading, from the dashboard's view just read, in its words: each
+// one's price, renewal and registrar, and who answers its DNS, serves it and handles its mail. They
 // reach the model as data only, cut short (`quote.mjs`). It reads and sends nothing.
 
 import { filedRepo } from './panel-data.mjs';
@@ -37,6 +38,11 @@ export function foundDomains(file, view, place, base) {
       here,
       price: valueOf(domain, 'price')?.type === 'none' ? null : field(domain, 'price'),
       renewal: field(domain, 'renews'),
+      registrar: field(domain, 'registrar'),
+      // Who answers its DNS, without the nameservers the card lists after it.
+      dns: words(String(valueOf(domain, 'dns')?.text ?? '').split(' · ')[0], 60),
+      servedBy: field(domain, 'served_by'),
+      mail: field(domain, 'mail'),
       why: words(domain.note, 200),
       add: addressAt(base, domain.add?.href),
     })),
@@ -54,7 +60,7 @@ function field(/** @type {any} */ domain, /** @type {string} */ id) {
 }
 
 const words = (/** @type {unknown} */ text, /** @type {number} */ max) =>
-  text ? plain(text, max, '\\p{Sc},“”') : null;
+  text ? plain(text, max, '\\p{Sc},“”·') : null;
 
 /** A page of that Flashlit, its address of plain characters alone, or null. */
 const addressAt = (/** @type {string} */ base, /** @type {unknown} */ href) =>

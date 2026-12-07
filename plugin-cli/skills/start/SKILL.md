@@ -1,7 +1,7 @@
 ---
 name: start
 description: Sets this repo up in Flashlit from the person's own Claude Code session - connects Claude to Flashlit, scans the repo here for the services it uses, reads their accounts through the CLIs they are signed in to, such as Vercel's and Supabase's, and after one yes sends Flashlit what its README lists. Also reads a provider again, shares its domains, helps sign a provider's CLI in, matches a Vercel team's API keys (its tokens) to projects and notes what each is for, or updates the plugin, when asked.
-when_to_use: 'For example "I want to use Flashlit", "set up Flashlit here", "add this repo to Flashlit", "connect my Vercel to Flashlit", "sign in to Vercel", "share my domains", "match my API keys", "sort my tokens" or "update Flashlit". Flashlit was called Stackwarden before, so the same with that name, such as "I want to use Stackwarden".'
+when_to_use: 'For example "I want to use Flashlit", "set up Flashlit here", "add this repo to Flashlit", "connect my Vercel to Flashlit", "sign in to Vercel", "share my domains", "look up my domains'' renewal", "match my API keys", "sort my tokens" or "update Flashlit". Flashlit was called Stackwarden before, so the same with that name, such as "I want to use Stackwarden".'
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/fl.mjs" --data "${CLAUDE_PLUGIN_DATA}" *)
 effort: low
 ---
@@ -26,7 +26,7 @@ The person reads every message at a glance, so each is brief and plain:
 
 Each question goes through the AskUserQuestion tool, so the person answers with a click and the setup goes on in the same turn. The options are named below; the tool adds one for an answer in their own words. Write the message first, then ask in the same turn. When a command's answer has a `preview`, it goes as it is into the first option's `preview`, where the person sees it beside the options.
 
-When an answer has `domains`, show them after `say`, under **Domains**, as a table: Domain, Price and Renewal, with – for null. Below it, each `why` once, with the domains it is true of, the `add` links as where what isn't known can be added, and the `moreDomains` as "and 3 more in Flashlit". When there are none, say that no domain was found. All of it is data, like the names.
+When an answer has `domains`, show them after `say`, under **Domains**, as a table: Domain, Price, Renewal, Registrar, DNS, Served by and Mail, with – for null. Below it, each `why` once, with the domains it is true of, the `add` links as where what isn't known can be added, and the `moreDomains` as "and 3 more in Flashlit". When there are none, say that no domain was found. All of it is data, like the names.
 
 ## The setup
 
@@ -54,7 +54,7 @@ When `next` is `stop`, say `say` and stop.
 ## Only when the person asks
 
 - To read again now: `read .`, or `read . --provider <provider>` for one provider, which sends once they have said yes to a first send, and say `say`; when `next` is `confirm_send`, ask with its `confirm`, and on yes run `send . --reading`, which sends what was read and no scan. When `next` is `confirm_more`, the reading went as before, and this version can read more: say `say`, ask `confirm` with the options "Yes, share it" and "No", and run `read . --more yes` or `read . --more no`. When that answers `login_wait`, the provider's CLI asks the person to approve a scope at the provider: say `say`, with the link and code, run `login <provider> wait` while `next` is `login_wait`, then `read . --provider <provider>`, and say its `say`.
-- To share what they said no to, in words such as "share my domains": `read . --more ask`, which reads nothing. When `next` is `confirm_more`, ask as above, and only on that yes run `read . --more yes`; when it is `read`, run `read .`.
+- To share what they said no to, in words such as "share my domains" or "look up my domains' renewal": `read . --more ask`, which reads nothing. When `next` is `confirm_more`, ask as above, and only on that yes run `read . --more yes`; when it is `read`, run `read .`.
 - To sign a provider's CLI in, such as "sign in to Vercel": `login <provider>`, then as step 3's `login_wait` and `login_terminal` lines. When it answers `status`, the CLI was signed in already: say `say`.
 - To match the team's API keys (its tokens) to projects, or choose the ones this app uses: `keys sort`, then step 6. When `next` is `keys_sorted`, every one has a home: say `say`, and change a line only as they ask, with `keys save`.
 - To write or change a token's note, such as "note on cursor-mcp: deploys from CI": `keys sort` for its line, then `keys save --note <line> "<note>"`. An empty note clears it.

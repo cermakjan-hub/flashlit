@@ -15,6 +15,7 @@ import { list, shown } from './quote.mjs';
 import { accounts, Failure, findCli, markLater, readAccount, resourceCount, withLater } from './read.mjs';
 import { installOf, recipe, words } from './recipe.mjs';
 import { askAbout, askedAbout } from './setup.mjs';
+import { whoisFor, whoisNames } from './whois.mjs';
 import { covered, sharedToo, wanted } from './yes.mjs';
 
 export const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
@@ -138,7 +139,10 @@ export async function sendReading(here, id, asked, said = false) {
   if (!kept || !organization || kept.account !== asked.account || (kept.yes ?? 1) > asked.yes) return '';
   // How far the yes went and the repo read first are this computer's, not the reading's.
   const { yes: _, remote: __, ...reading } = kept;
-  const stored = await flashlit.sendReading(base, organization.key, reading);
+  // With it, what the account's domains with no RDAP have in their registry's WHOIS, where the yes
+  // covers the lookup (ADR 0102). It never holds the reading back.
+  const whois = await whoisFor(data, whoisNames(recipe(id), kept)).catch(() => []);
+  const stored = await flashlit.sendReading(base, organization.key, whois.length > 0 ? { ...reading, whois } : reading);
   local.rmQuietly(join(data, files.kept));
   local.rmQuietly(join(data, files.later));
   const now = new Date().toISOString();

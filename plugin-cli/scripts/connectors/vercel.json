@@ -44,14 +44,20 @@
   "words": { "account": "team", "personal": "account", "keys": "tokens" },
   "resources": "projects",
   "sends": "with their deploys, domains, visitors, usage and costs, and its API keys (Vercel calls them tokens): their names, scopes and dates, never their values",
-  "yes": 2,
+  "yes": 3,
   "more": {
     "2": {
       "what": "each domain's renewal price, end date and auto-renew, when you bought or moved it, its DNS provider and nameservers, whether it points to Vercel, and its certificates' names, dates and auto-renew",
       "can": "show what your domains cost and when they renew, and warn you before one ends",
       "says": "share my domains"
+    },
+    "3": {
+      "what": "the registrar and the day the fee is due of each domain under .je or .gg, whose registry Flashlit can't ask, which this computer looks up in that registry's WHOIS",
+      "can": "tell you when a .je or .gg domain's fee is due, and where you pay it",
+      "says": "look up my domains' renewal"
     }
   },
+  "whois": { "yes": 3, "reads": ["domains", "account domains"] },
   "reads": [
     {
       "name": "teams",

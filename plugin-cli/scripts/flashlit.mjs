@@ -1,6 +1,6 @@
 // @ts-check
 // The one place anything leaves this computer: every request to Flashlit, and every field it
-// sends. Nothing goes anywhere else.
+// sends, and the one question to a registry. Nothing goes anywhere else.
 //
 //   POST /api/reader/pairings              connecting: hashes of a new key and a secret, this
 //                                          computer's name, a PKCE challenge, the 127.0.0.1 address
@@ -19,11 +19,16 @@
 //   POST /api/ingest/organization          the organization's new name, on the person's Rename in the
 //                                          panel (ADR 0089)
 //   GET  /api/reader/view                  the organization as the dashboard shows it, for the panel
+//   WHOIS on port 43, to a server          one domain's name, such as nase.je, whose ending has no RDAP
+//   whois.json lists (whois.je, whois.gg)  Flashlit may ask, once the yes covers the domains (ADR 0102);
+//                                          the answer stays here, `whois.mjs` keeps a few of its lines
 //
-// Never a key's value, a file's contents, or code. Only to flashlit.app, or to a
-// Flashlit on this computer.
+// Never a key's value, a file's contents, or code. Only to flashlit.app, to a Flashlit on this
+// computer, and to those registries' WHOIS servers.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 
 import { problemOf, Refusal, UNREACHABLE } from './problems.mjs';
 
@@ -162,6 +167,51 @@ export const looksSecret = (text) => SECRET_SHAPES.some((shape) => shape.test(te
  * @param {string} base @param {string} key @param {unknown} reading
  */
 export const sendReading = (base, key, reading) => post(base, key, '/api/ingest/cli-reading', reading);
+
+/** The WHOIS servers the plugin asks, as `whois.json` lists them, and no other. */
+const WHOIS_SERVERS = JSON.parse(readFileSync(new URL('./whois.json', import.meta.url), 'utf8')).servers.map(
+  (/** @type {any} */ server) => String(server.host),
+);
+const DOMAIN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+const MAX_WHOIS_BYTES = 64 * 1024;
+
+/**
+ * Asks a registry's WHOIS server about one domain, on port 43: the name and a line's end, nothing else.
+ * Its answer, at most 64 KB within `ms`, is for `whois.mjs`, which keeps a few lines of it. Refused for
+ * a server `whois.json` doesn't list and for anything but a plain domain name. `open` stands in for the
+ * connection in the repo's tests.
+ * @param {string} host @param {string} name @param {number} ms
+ * @param {(options: { host: string, port: number }) => import('node:net').Socket} [open]
+ * @returns {Promise<string>}
+ */
+export function askWhois(host, name, ms, open = connect) {
+  if (!WHOIS_SERVERS.includes(host) || !DOMAIN.test(name)) {
+    return Promise.reject(new Error('That is not a WHOIS question the plugin asks.'));
+  }
+  return new Promise((resolve, reject) => {
+    const socket = open({ host, port: 43 });
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let size = 0;
+    const fail = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(new Error("The registry's WHOIS gave no answer, in time and in size, that the plugin keeps."));
+    };
+    const timer = setTimeout(fail, ms);
+    socket.on('connect', () => socket.write(`${name}\r\n`));
+    socket.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_WHOIS_BYTES) return fail();
+      chunks.push(Buffer.from(chunk));
+    });
+    socket.on('error', fail);
+    socket.on('close', () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+  });
+}
 
 /**
  * Starts connecting this computer. Flashlit gets only hashes of the key and the secret.

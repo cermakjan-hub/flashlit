@@ -1,6 +1,6 @@
 {
   "name": "flashlit",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "description": "Find what this repo runs on and read your accounts into Flashlit through the CLIs you're signed in to, such as Vercel's and Supabase's: one browser approval, no keys to paste, and a panel in Claude Code. Readable source; the README says what it runs and sends.",
   "author": {
     "name": "Flashlit",
@@ -13,6 +13,6 @@
   "license": "Apache-2.0",
   "icon": ".claude-plugin/icon.png",
   "network": {
-    "hosts": ["flashlit.app", "localhost", "127.0.0.1", "[::1]"]
+    "hosts": ["flashlit.app", "localhost", "127.0.0.1", "[::1]", "whois.je", "whois.gg"]
   }
 }
