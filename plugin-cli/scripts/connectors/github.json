@@ -5,7 +5,7 @@
   "minimumVersion": "2.88.1",
   "connectOrder": {
     "rank": 1,
-    "why": "its reading shows the services a repository runs on, such as the host that deploys it, which the setup then asks about too (ADR 0101)"
+    "why": "Some services leave their traces only on GitHub, such as the host that deploys a repo"
   },
   "install": {
     "win32": "winget install --id GitHub.cli",
@@ -78,11 +78,13 @@
       "what": "your own account's GitHub plan by name, and this month's billing report of it: each day's use and cost by SKU and repository",
       "can": "show your GitHub plan, and what each repository's Actions minutes, storage and the rest cost this month",
       "says": "add GitHub's billing",
+      "option": "billing",
       "scope": {
         "name": "user",
         "args": ["auth", "refresh", "--hostname", "github.com", "--scopes", "user"],
         "held": { "read": "user", "at": "plan" },
         "atSignIn": ["--scopes", "user"],
+        "why": "GitHub gives your plan, Actions minutes and this month's billing only to a gh login that holds it",
         "allows": "Your gh login needs GitHub's user scope for it, which gh asks you to approve in your browser; that scope also lets gh change your GitHub profile, which Flashlit never does."
       }
     }

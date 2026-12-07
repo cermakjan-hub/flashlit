@@ -1,6 +1,6 @@
 {
   "name": "flashlit",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "description": "Find what this repo runs on and read your accounts into Flashlit through the CLIs you're signed in to, such as Vercel's and Supabase's: one browser approval, no keys to paste, and a panel in Claude Code. Readable source; the README says what it runs and sends.",
   "author": {
     "name": "Flashlit",

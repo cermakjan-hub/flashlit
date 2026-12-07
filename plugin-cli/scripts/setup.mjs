@@ -12,7 +12,7 @@ import { list, plain, shown } from './quote.mjs';
 import { untilReadAhead } from './read.mjs';
 import { hasRecipe, recipe, recipeIds, words } from './recipe.mjs';
 import { CATALOG } from './scan.mjs';
-import { sharedToo } from './yes.mjs';
+import { covered, sharedToo, wanted } from './yes.mjs';
 
 /**
  * The steps in the order the person meets them (round 5): each service found that connects through a
@@ -122,22 +122,50 @@ export const toCome = () => ({
 });
 
 /**
- * The question about connecting one provider through its CLI, asked on its own (round 5).
- * @param {any} found the provider's recipe
+ * The question about connecting one provider through its CLI, asked on its own (round 5), and its
+ * `options`, each with the command its answer runs. One whose reading shows other services says why
+ * to connect it (`connectOrder.why`), and that this repo's files name no host, when they don't; one
+ * with a later yes that needs a scope its CLI's login may lack asks about that scope in the same
+ * question, with the reason, so a sign-in asks for it at once (round 11).
+ * @param {string} data @param {any} found the provider's recipe @param {any[]} rows what the scan found
  */
-const connectAsk = (found) => {
+const connectAsk = (data, found, rows) => {
   const { name } = found;
+  const id = String(found.id);
+  const [needs, more] = Object.entries(found.more ?? {}).find(([, each]) => each.scope) ?? [];
+  // Not asked again after a no, as in the panel (`moreToAsk`): the person asks for it in words.
+  const answered = Math.max(covered(data, id), local.state(data).providers[id]?.no ?? 0);
+  const scoped = more && answered < Number(needs) ? more : null;
   const signIn = found.signIn?.terminal
     ? // Round 9: the person was away, on Remote Control, and could type nothing into a terminal.
       'If the CLI is signed out, it signs in in a terminal on this computer, so only while you are at it.'
     : found.signIn?.device
       ? // Round 11: gh started without a terminal opens no browser; it gives a code to enter.
-        `If the CLI is signed out, you sign it in at ${String(found.signIn.host)} first, with a code I give you here.`
+        `If the CLI is signed out${scoped ? ' or lacks the scope' : ''}, you approve that at ${String(found.signIn.host)}, with a code I give you here.`
       : `If the CLI is signed out, ${name}'s sign-in opens in your browser first.`;
+  const host = rows.some((row) => row.kind === 'hosting') ? '' : ": this repo's files name none";
+  const why = found.connectOrder?.why ? ` ${String(found.connectOrder.why)}${host}.` : '';
+  const scope = scoped
+    ? ` Add ${String(found.cli)}'s ${String(scoped.scope.name)} scope too? ${String(scoped.scope.why)}.`
+    : '';
+  const run = (/** @type {string} */ answer) => `status . --${answer} ${id}`;
   return {
-    id: String(found.id),
+    id,
     name: String(name),
-    ask: `Connect ${name} through your ${name} CLI? It reads your ${name} ${words(found).account} on this computer, and nothing is shared before you approve it. ${signIn}`,
+    ask: `Connect ${name} through your ${name} CLI?${why} It reads your ${name} ${words(found).account} on this computer, and nothing is shared before you approve it.${scope} ${signIn}`,
+    options: [
+      ...(scoped
+        ? [
+            {
+              label: `Connect with ${String(scoped.option)}`,
+              description: scoped.scope.allows,
+              run: `${run('connect')} --more yes`,
+            },
+            { label: `Connect without ${String(scoped.option)}`, run: `${run('connect')} --more no` },
+          ]
+        : [{ label: `Connect ${name}`, run: run('connect') }]),
+      { label: 'Skip', run: run('skip') },
+    ],
   };
 };
 
@@ -394,11 +422,12 @@ export function nextQuestion(data, key) {
     'now',
     `Connect ${list(names)}${then.length > 0 ? ` first, then ${list(then)}` : ''}? Answer in the chat`,
   );
+  const rows = Array.isArray(scanned?.rows) ? scanned.rows : [];
   return {
     next: 'connect_cli',
-    preview: foundList(Array.isArray(scanned?.rows) ? scanned.rows : []),
+    preview: foundList(rows),
     // Each service that connects through a CLI, asked about on its own (round 5).
-    connectable: asked.map((id) => connectAsk(recipe(id))),
+    connectable: asked.map((id) => connectAsk(data, recipe(id), rows)),
   };
 }
 
@@ -422,7 +451,7 @@ export function sendQuestion(data, key) {
       const { account, resources } = words(each);
       return [
         `Your ${each.name} ${account}, read through your ${each.name} CLI: all of its ${resources}, not only this repo's, ${each.sends}.`,
-        ...sharedToo(each).map((line) => `And ${line}.`),
+        ...sharedToo(each, wanted(data, each)).map((line) => `And ${line}.`),
       ];
     }),
   ];

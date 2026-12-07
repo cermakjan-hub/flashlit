@@ -5,23 +5,42 @@
 // more question, in the panel or the chat, and until its answer the readings go without them (ADR 0094).
 // The recipe's `more` words each later yes once, for every place: `what` it shares, what Flashlit `can`
 // do with it, and what the person `says` to be asked again. A later yes whose reads need a scope the
-// CLI's login lacks (`scope`), such as GitHub's `user`, is asked on its own right after the setup's
-// first send, and its yes starts the CLI's own command that adds it, unless the login holds it already
-// (`cli-steps.mjs`). This file keeps the answer, and reads and sends nothing.
+// CLI's login lacks (`scope`), such as GitHub's `user`, is asked in the setup's question about
+// connecting the provider (round 11), or later on its own, and its yes starts the CLI's own command
+// that adds it, unless the login holds it already (`cli-steps.mjs`). This file keeps the answer, and
+// reads and sends nothing.
 
 import * as local from './local.mjs';
 
 /**
  * How far the first question's yes goes: the whole recipe, or up to the first later yes that needs a
- * scope, which waits for a question of its own. @param {any} recipe @returns {number}
+ * scope, which the person chooses on its own. @param {any} recipe @returns {number}
  */
 export const firstYes = (recipe) =>
   Math.min(recipe.yes, ...Object.entries(recipe.more).flatMap(([yes, more]) => (more.scope ? [Number(yes) - 1] : [])));
 
-/** What the first yes shares beyond the recipe's `sends`, a line a later yes it covers. @param {any} recipe @returns {string[]} */
-export const sharedToo = (recipe) =>
+/**
+ * How far the setup's yes goes: the first question's, or as far as the person chose when they
+ * connected the provider, as GitHub with its billing (`wantMore`). @param {string} data @param {any} recipe
+ */
+export const wanted = (data, recipe) =>
+  Math.max(firstYes(recipe), Math.min(recipe.yes, local.state(data).providers[recipe.id]?.want ?? 0));
+
+/**
+ * The person's answer, as they chose to connect the provider, about a later yes that needs a scope:
+ * kept until the setup's send, whose yes goes as far; a no is kept as one to that later yes, so it
+ * isn't asked again after the send. @param {string} data @param {any} recipe @param {boolean} yes
+ */
+export const wantMore = (data, recipe, yes) =>
+  local.updateRun(data, recipe.id, yes ? { want: recipe.yes, no: 0 } : { want: firstYes(recipe), no: recipe.yes });
+
+/**
+ * What a yes this far shares beyond the recipe's `sends`, a line a later yes it covers: the first
+ * question's, unless told. @param {any} recipe @param {number} [to] @returns {string[]}
+ */
+export const sharedToo = (recipe, to = firstYes(recipe)) =>
   Object.entries(recipe.more).flatMap(([yes, { what, can }]) =>
-    Number(yes) <= firstYes(recipe) ? [`${what}, so Flashlit can ${can}`] : [],
+    Number(yes) <= to ? [`${what}, so Flashlit can ${can}`] : [],
   );
 
 /**
@@ -68,20 +87,8 @@ export function moreToAsk(data, recipe, again = false) {
     to,
     says: String(asked.at(-1)?.says),
     question: `Flashlit can ${can}.${scopes} For that, share with it from now on ${what}?`,
-    scoped: scopes !== '',
   };
 }
-
-/**
- * The question about a later yes whose reads need a scope, as GitHub's billing, until the person
- * answers it: the setup asks it once, on its own, right after its first send (round 10). Null when
- * there is none to ask.
- * @param {string} data @param {any} recipe
- */
-export const scopeToAsk = (data, recipe) => {
-  const more = moreToAsk(data, recipe);
-  return more?.scoped ? more : null;
-};
 
 /**
  * The person's answer, kept: `yes` reads as far as the question asked goes from now on, and is null,
@@ -100,7 +107,11 @@ export function answerMore(data, recipe, answer) {
   if (answer === 'ask')
     return { say: 'Nothing more is read before your yes.', next: 'confirm_more', confirm: more.question };
   const first = firstYes(recipe);
-  local.updateRun(data, recipe.id, { no: recipe.yes, ...(covered(data, recipe.id) > first ? { yes: first } : {}) });
+  local.updateRun(data, recipe.id, {
+    no: recipe.yes,
+    want: first,
+    ...(covered(data, recipe.id) > first ? { yes: first } : {}),
+  });
   return {
     say: `OK, nothing more is read or shared, so Flashlit can't ${more.can}. To change that, say “${more.says}”.`,
     next: 'done',

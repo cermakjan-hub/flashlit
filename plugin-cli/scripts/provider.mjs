@@ -11,11 +11,11 @@ import { plainAccounts } from './cli-steps.mjs';
 import * as flashlit from './flashlit.mjs';
 import * as local from './local.mjs';
 import { OTHER_TEAM, Refusal } from './problems.mjs';
-import { shown } from './quote.mjs';
+import { list, shown } from './quote.mjs';
 import { accounts, Failure, findCli, markLater, readAccount, resourceCount, withLater } from './read.mjs';
 import { installOf, recipe, words } from './recipe.mjs';
 import { askAbout, askedAbout } from './setup.mjs';
-import { covered, firstYes, sharedToo } from './yes.mjs';
+import { covered, sharedToo, wanted } from './yes.mjs';
 
 export const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
 
@@ -80,8 +80,9 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
       if (stale) throw new Refusal(OTHER_TEAM);
       send = false;
     }
-    // Without a yes, what is asked about is everything the recipe reads, but a scope's reads (`yes.mjs`).
-    if (!send) yes = firstYes(found);
+    // Without a yes, what is asked about is everything the recipe reads, but a scope's reads the person
+    // didn't choose when they connected it (`yes.mjs`).
+    if (!send) yes = wanted(data, found);
     // Before the yes, the steps read later go on in the background, so the question comes sooner; what
     // they read of the repo here comes first.
     const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes, here.remote);
@@ -117,7 +118,7 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
       say: `${read} Nothing has been sent yet.`,
       next: 'confirm_send',
       provider: id,
-      confirm: `Share with Flashlit what I read of the ${what} ${named}: all ${count} of its ${resources}, not only this repo's, ${[found.sends, ...sharedToo(found)].join('; and ')}?`,
+      confirm: `Share with Flashlit what I read of the ${what} ${named}: all ${count} of its ${resources}, not only this repo's, ${[found.sends, ...sharedToo(found, yes)].join('; and ')}?`,
     };
   }
   return { say: `${read} ${await sendReading(here, id, { account, yes }, true)}`, next: 'done', provider: id };
@@ -154,12 +155,35 @@ export async function sendReading(here, id, asked, said = false) {
   const yes = Math.max(covered(data, id), asked.yes);
   local.updateRun(data, id, { sentAt: now, triedAt: now, problem: null, yes });
   await here.keepView();
-  if (said) return 'Synced it to Flashlit.';
   const found = recipe(id);
+  const synced = `Synced it to Flashlit${scopeAdded(found, stored?.summary, kept.yes ?? 1)}.`;
+  if (said) return synced;
   const answered = stored?.summary?.account?.name;
   const count = Array.isArray(reading.answers) ? resourceCount(found, reading) : 0;
   const { account, resources } = words(found);
-  return `Read your ${String(found.name)} ${account}${answered ? ` ${shown(answered)}` : ''}: ${String(count)} ${resources}. Synced it to Flashlit.`;
+  return `Read your ${String(found.name)} ${account}${answered ? ` ${shown(answered)}` : ''}: ${String(count)} ${resources}. ${synced}`;
+}
+
+/**
+ * What a reading of reads that need a scope added, as Flashlit's summary of it gives it: the plan, and
+ * this billing period's use where it was read, as GitHub's "with its plan “pro” and this month's use:
+ * 2,243 “Actions Linux Minutes”", or that it added neither, as the CLI's login lacks the scope; nothing
+ * for a reading short of those reads, or without a summary (round 11).
+ * @param {any} found @param {any} summary @param {number} yes how far the reading went
+ */
+function scopeAdded(found, summary, yes) {
+  const [needs, more] = Object.entries(found.more ?? {}).find(([, each]) => each.scope) ?? [];
+  if (!more || Number(needs) > yes || !summary) return '';
+  if (!summary.plan?.name)
+    return `, without its plan or billing: your ${String(found.cli)} login lacks the ${String(more.scope.name)} scope`;
+  const used = Array.isArray(summary.usage)
+    ? summary.usage.map(
+        (/** @type {any} */ each) =>
+          `${Number(each.quantity).toLocaleString('en-US')} ${shown(`${each.metric} ${each.unit}`)}`,
+      )
+    : null;
+  const use = used ? ` and this month's use: ${used.length > 0 ? list(used) : 'none'}` : '';
+  return `, with its plan ${shown(summary.plan.name)}${use}`;
 }
 
 /**

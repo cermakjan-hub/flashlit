@@ -10,24 +10,23 @@
 //   start [dir]              where the setup begins: connect when this computer isn't; once it is, the
 //                            scan waits for the person's OK (next: scan)
 //   scan [dir]               scan the repo here, and say what it found; runs no CLI, sends nothing
-//   status [dir] --connect <id> | --skip <id>   the person's answer about connecting a provider's CLI:
-//                            set it up, sign it in and wait for it, or choose an account; then read it
-//                            in the background and ask about the next provider, or the one question
+//   status [dir] --connect <id> [--more yes|no] | --skip <id>   the person's answer about connecting a
+//                            provider's CLI, with or without a later yes that needs a scope: set it up,
+//                            sign it in and wait for it, add the scope, or choose an account; then read
+//                            it in the background and ask about the next provider, or the one question
 //                            that sends; --said <id> when they say the app runs on it, which scans again
-//   install [id] | login [id] [wait]   how to install a provider's CLI; its own sign-in, in the browser
+//   install [id] | login [id] [wait]   how to install a provider's CLI; its own sign-in, in the browser,
+//                            or a scope's approval, waited for
 //   connect [--wait secs | wait [secs] | cancel]  connect this computer to Flashlit, in the browser,
 //                            then ask to scan; --wait waits in the same run; cancel stops it
 //   account <id> <account>   the account of a provider to read, when its CLI sees several
-//   read [dir] [--provider <id>[,<id>…]] [--keep] [--more yes|no|ask] [--setup]  read each provider
-//                            connected here; send it only once the person has said yes to a first send,
-//                            and never with --keep. Before that yes, the recipe's `later` steps go on in
-//                            the background (`read --later`), and `send` waits for them; --more is their
-//                            answer about what a newer recipe reads, or asks them again (yes.mjs), and
-//                            --setup goes on with the setup after it; --scope-wait first waits for
-//                            the approval of the scope that yes started
+//   read [dir] [--provider <id>[,<id>…]] [--keep] [--more yes|no|ask]  read each provider connected
+//                            here; send it only once the person has said yes to a first send, and never
+//                            with --keep. Before that yes, the recipe's `later` steps go on in the
+//                            background (`read --later`), and `send` waits for them; --more is their
+//                            answer about what a newer recipe reads, or asks them again (yes.mjs)
 //   send [dir] [--reading]   on the person's yes: read each provider they chose to connect here, and
-//                            send that with the repo's scan, then ask a later yes that needs a scope;
-//                            --reading sends what `read` kept, alone
+//                            send that with the repo's scan; --reading sends what `read` kept, alone
 //   setup clear              the panel's ✕ on a setup, a press elsewhere after one, or the person's no
 //   repo skip [dir]          the panel's "Not this repo": it stops offering to set this repo up
 //   pair listen --nonce <n>  the connection listener `connect` starts in the background
@@ -74,15 +73,12 @@ import {
 } from './setup.mjs';
 import * as flashlit from './flashlit.mjs';
 import { autoUpdate, update } from './updates.mjs';
-import { answerMore, covered, firstYes, moreToAsk, scopeToAsk } from './yes.mjs';
+import { answerMore, covered, moreToAsk, wanted, wantMore } from './yes.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 /** The provider a form from version 0.10 names: it read Vercel alone. */
 const BEFORE = 'vercel';
-/** What each answer adds: the provider whose scope's approval to wait for (`--scope-wait`). */
-const also = /** @type {{ scopeWait?: string }} */ ({});
-const print = (/** @type {object} */ value) =>
-  process.stdout.write(`${JSON.stringify({ ...value, ...also }, null, 2)}\n`);
+const print = (/** @type {object} */ value) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const answer = (/** @type {string} */ say, /** @type {string} */ next, data = {}) => print({ say, next, ...data });
 const named = (/** @type {{ name?: unknown } | null | undefined} */ organization) =>
   organization?.name ? shown(organization.name) : 'Flashlit';
@@ -235,6 +231,8 @@ async function main(data) {
         if (!hasRecipe(id)) return answer(`Flashlit reads ${list(recipeIds())} through their CLIs.`, 'stop');
         const { name } = recipe(id);
         chooseCli(data, key, id, flag('--connect'));
+        // With a later yes that needs a scope, as GitHub's billing, asked in the same question (round 11).
+        if (flag('--connect') && flag('--more')) wantMore(data, recipe(id), valueOf('--more') === 'yes');
         if (!flag('--connect')) {
           // A reading kept earlier, as by the panel's Read again, goes nowhere on this no, nor do the
           // steps its background run still reads (`addLater`), nor one the setup started ahead.
@@ -250,7 +248,7 @@ async function main(data) {
         if (then.next !== 'send') return print(then);
         const account = 'account' in then && typeof then.account === 'string' ? ` to ${then.account}` : '';
         const accountId = 'accountId' in then && typeof then.accountId === 'string' ? then.accountId : null;
-        askAbout(data, key, 'setup', id, accountId, firstYes(recipe(id)));
+        askAbout(data, key, 'setup', id, accountId, wanted(data, recipe(id)));
         step(data, 'providers', 'done', `${String(name)} is connected`);
         // Read while the person reads the question: it sends nothing, and `send` then only sends. A
         // provider whose reading shows others, as GitHub's does, is read this far first (`untilShown`).
@@ -368,7 +366,7 @@ async function main(data) {
           // A yes to reads that need a scope the CLI's login lacks starts its CLI's command that adds
           // it, and the reading after its approval reads what it opens, so none runs now (round 10). A
           // login that holds it already is read at once.
-          const scope = await scopeStep(data, id, more, flag('--scope-wait'));
+          const scope = more === 'yes' ? await scopeStep(data, id, covered(data, id)) : null;
           if (scope) {
             answers.push(scope);
             continue;
@@ -414,10 +412,6 @@ async function main(data) {
       const waiting = answers.find((each) => each.next !== 'done');
       const last = waiting ?? answers.at(-1) ?? { next: 'done' };
       const said = answers.map((each) => each.say).join('\n');
-      // A scope's approval, said with its address and code, is waited for in the background (`scopeWait`),
-      // also as the setup's question after its send (`--setup`) goes on to the picks, the keys and its end.
-      also.scopeWait = last.scopeWait;
-      if (flag('--setup') && ['done', 'scope_wait', 'read'].includes(last.next)) return nextPick(said);
       return print({ ...last, say: said, ...(waiting ? {} : domains) });
     }
     case 'send': {
@@ -490,12 +484,7 @@ async function main(data) {
         reads.length > 0 ? (domains.domains ?? []).filter((domain) => domain.here).map(({ name }) => name) : [];
       const withIts = hereNow.length > 0 ? `, with ${list(hereNow)}` : '';
       step(data, 'send', 'done', `${shown(filed.project.name)} is in Flashlit${withIts}`);
-      const said = `${project}.${matched}${told}`;
-      // A later yes that needs a scope, as GitHub's billing, is asked here, once and on its own (round 10).
-      const scoped = reads.find((id) => scopeToAsk(data, recipe(id)));
-      const more = scoped ? scopeToAsk(data, recipe(scoped)) : null;
-      if (more) return answer(said, 'confirm_more', { provider: scoped, confirm: more.question });
-      return nextPick(said);
+      return nextPick(`${project}.${matched}${told}`);
     }
     case 'link': {
       const filed = filedRepo(local.panelFile(data), place);
