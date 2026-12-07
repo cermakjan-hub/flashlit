@@ -6,11 +6,16 @@
 // who it is signed in as and which accounts it sees, and sends nothing. Reading the account is
 // `read.mjs`.
 
+import { spawn } from 'node:child_process';
+import { closeSync, openSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
-import { accounts, Failure, findCli, signedIn, signIn } from './read.mjs';
-import { installOf, recipe, words } from './recipe.mjs';
+import { accounts, alive, Failure, findCli } from './read.mjs';
+import { installOf, recipe, runOptions, words } from './recipe.mjs';
 import { step } from './setup.mjs';
+import { covered } from './yes.mjs';
 
 /** The accounts the CLI sees, as the person chooses among them. @param {{ id: string, name: string }[]} seen */
 export const plainAccounts = (seen) => seen.map((each) => ({ id: each.id, name: plain(each.name) }));
@@ -115,6 +120,33 @@ function waitFor(found, started, say) {
 }
 
 /**
+ * On the person's yes to a later question whose reads need a scope the CLI's login lacks (`scope` in
+ * the recipe's `more`), as GitHub's `user`: starts the CLI's own command that adds it, and says the
+ * address and code it printed, where the person approves it. Nothing waits for it: the next reading
+ * reads what the scope opens. Null for a recipe that adds none, or a CLI that isn't here.
+ * @param {string} data @param {string} id
+ */
+export async function scopeStep(data, id) {
+  const found = recipe(id);
+  // Only once the yes goes as far as the reads that need it: a yes to those before it adds none.
+  const [needs, more] = Object.entries(found.more).find(([, each]) => each.scope) ?? [];
+  const scope = more && Number(needs) <= covered(data, id) ? more.scope : undefined;
+  const cli = scope ? await findCli(found, data) : null;
+  if (!scope || !cli || 'problem' in cli) return null;
+  const started = await signIn(cli, scope.args);
+  const name = String(found.name);
+  const where = started.url ? ` at ${started.url}` : ` at ${name} in your browser`;
+  const code = started.code ? `, with the code ${started.code}` : '';
+  return {
+    say: `Approve the ${String(scope.name)} scope for your ${name} CLI${where}${code}. Once it's approved, the next reading adds what it opens.`,
+    next: 'scope_wait',
+    provider: id,
+    url: started.url,
+    code: started.code,
+  };
+}
+
+/**
  * The provider's CLI's sign-in on its own, as "sign in to Vercel" or the panel asks: opened unless the
  * CLI is signed in already, or with `wait`, waited for up to 90 seconds.
  * @param {string} data @param {string} id @param {boolean} wait
@@ -178,4 +210,97 @@ export async function signInHere(at) {
     started,
     `Not signed in yet: approve the ${String(found.name)} CLI's sign-in in your browser${started.checking}.${opened}`,
   );
+}
+
+/**
+ * Starts the CLI's own sign-in, which opens the person's browser at the provider, and answers the
+ * address and code it printed. The plugin never sees what the CLI keeps. A CLI whose sign-in asks
+ * questions of its own in a terminal (`signIn.terminal`) isn't started: the answer names the command
+ * for the person to run there. `args`: a scope's, which adds it to the login the same way.
+ * @param {import('./read.mjs').Cli} cli
+ * @returns {Promise<{ url: string | null, code: string | null, terminal?: string }>}
+ */
+export async function signIn(cli, args = cli.recipe.signIn.args) {
+  const { signIn: how } = cli.recipe;
+  if (how.terminal) return { url: null, code: null, terminal: [cli.recipe.cli, ...args].join(' ') };
+  const { login } = local.readingFiles(cli.recipe.id);
+  const log = join(cli.folder, `${login}.log`);
+  const started = local.readJson(join(cli.folder, `${login}.json`));
+  if (!alive(started?.pid)) {
+    const out = openSync(log, 'w', 0o600);
+    const { clear, set } = runOptions(cli.recipe, cli.folder);
+    /** @type {Record<string, string>} */
+    const env = { ...set };
+    for (const [name, value] of Object.entries(process.env)) {
+      const upper = name.toUpperCase();
+      if (value !== undefined && !upper.startsWith('CI') && !clear.some((prefix) => upper.startsWith(prefix)))
+        env[name] ??= value;
+    }
+    const child = spawn(cli.program.file, [...cli.program.prefix, ...args], {
+      cwd: cli.folder,
+      env,
+      detached: true,
+      shell: false,
+      windowsHide: true,
+      stdio: ['ignore', out, out],
+    });
+    closeSync(out);
+    child.unref();
+    local.writeJson(join(cli.folder, `${login}.json`), { pid: child.pid, startedAt: new Date().toISOString() });
+  }
+  for (let waited = 0; waited < 20_000; waited += 250) {
+    const found = approvalIn(log, cli.recipe.signIn.host);
+    if (found.url) return found;
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  return approvalIn(log, cli.recipe.signIn.host);
+}
+
+/**
+ * Waits up to 90 seconds for the sign-in: the accounts it sees once it's done, null if it ended without.
+ * @param {import('./read.mjs').Cli} cli
+ */
+export async function signedIn(cli) {
+  const { login } = local.readingFiles(cli.recipe.id);
+  for (let waited = 0; waited <= 90_000; waited += 3000) {
+    try {
+      const seen = await accounts(cli);
+      local.rmQuietly(join(cli.folder, `${login}.json`));
+      local.rmQuietly(join(cli.folder, `${login}.log`));
+      return seen;
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error;
+    }
+    if (!alive(local.readJson(join(cli.folder, `${login}.json`))?.pid)) return null;
+    await new Promise((done) => setTimeout(done, 3000));
+  }
+  return undefined;
+}
+
+/**
+ * The approval address the sign-in printed, on the provider's own host, and its code: in the address,
+ * after "enter" (Vercel), or after "one-time code:" (gh's "! First copy your one-time code: …").
+ * @param {string} log @param {string} host
+ */
+export function approvalIn(log, host) {
+  let printed = '';
+  try {
+    printed = readFileSync(log, 'utf8');
+  } catch {
+    // Nothing printed yet.
+  }
+  for (const candidate of printed.match(/https:\/\/[^\s"'<>]+/g) ?? []) {
+    try {
+      const url = new URL(candidate);
+      if (url.hostname !== host && !url.hostname.endsWith(`.${host}`)) continue;
+      const code =
+        url.searchParams.get('user_code') ??
+        /(?:enter|one-time code:?)\s+([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(printed)?.[1] ??
+        null;
+      return { url: url.toString(), code: code && /^[A-Za-z0-9-]{4,20}$/.test(code) ? code : null };
+    } catch {
+      // Not an address.
+    }
+  }
+  return { url: null, code: null };
 }

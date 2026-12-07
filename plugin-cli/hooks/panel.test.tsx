@@ -660,7 +660,7 @@ test("shows a domain's price and renewal on its project's page, and each field c
   expect(await ui.find({ type: 'Text', text: 'Managed at' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /About 2 Nov 2027/ })).toBeUndefined();
   expect(stored.at(-1)).toMatchObject([
-    'fields-v3',
+    'fields-v4',
     { project: { domain: ['price', 'managed_at'], service: ['price', 'env'] } },
   ]);
   await ui.unmount();
@@ -757,7 +757,7 @@ test("says first that a domain doesn't point to its hosting, whether or not its 
 
 test('keeps a choice of fields from before domains, with the defaults for a domain', async ($, on) => {
   const kept = {
-    'fields-v3': { project: { vercel: ['cost'], service: [] }, detail: { vercel: ['status'], service: ['price'] } },
+    'fields-v4': { project: { vercel: ['cost'], service: [] }, detail: { vercel: ['status'], service: ['price'] } },
   };
   engine(on, [], withDomain(), [], undefined, undefined, undefined, { kept });
   await started($);
@@ -765,6 +765,20 @@ test('keeps a choice of fields from before domains, with the defaults for a doma
   expect(await ui.find({ type: 'Text', text: /USD 3\.20/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'SUPABASE_URL' })).toBeUndefined();
   expect(await ui.find({ type: 'Text', text: /^\$15 \/ year/ })).toBeDefined();
+  await ui.unmount();
+});
+
+// ADR 0100: a toggle kept every type's list, so a service card's list from before it showed what a
+// provider read gives way to the defaults, and the other lists stay.
+test("keeps a choice of fields from before the service card's details, but the service card's", async ($, on) => {
+  const kept = {
+    'fields-v3': { project: { vercel: ['cost'], service: [] }, detail: { vercel: ['status'], service: ['price'] } },
+  };
+  engine(on, [], withDomain(), [], undefined, undefined, undefined, { kept });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: /USD 3\.20/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'SUPABASE_URL' })).toBeDefined();
   await ui.unmount();
 });
 
@@ -822,7 +836,7 @@ test('says the fields chosen for the rows, each in a few words', async ($, on) =
   );
   const kept = { ...FIELDS, row: { vercel: ['status', 'plan', 'cost', 'keys', 'visitors', 'env'], service: [] } };
   const panel = withCards(cards.slice(0, 4), cards.slice(4));
-  engine(on, [], panel, [], undefined, undefined, undefined, { kept: { 'fields-v3': kept } });
+  engine(on, [], panel, [], undefined, undefined, undefined, { kept: { 'fields-v4': kept } });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   await ui.press({ key: 'nav-home' });
@@ -834,7 +848,7 @@ test('says the fields chosen for the rows, each in a few words', async ($, on) =
 test('chooses what the rows say on Home, and keeps it beside the fields chosen elsewhere', async ($, on) => {
   const stored: unknown[][] = [];
   // What a plugin before the rows' fields kept: the rows say what they say by default.
-  engine(on, [], PANEL, stored, undefined, undefined, undefined, { kept: { 'fields-v3': FIELDS } });
+  engine(on, [], PANEL, stored, undefined, undefined, undefined, { kept: { 'fields-v4': FIELDS } });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   await ui.press({ key: 'nav-home' });
@@ -849,8 +863,8 @@ test('chooses what the rows say on Home, and keeps it beside the fields chosen e
   expect((await rowOf(ui, VERCEL_CARD)).said).toBe('USD 3.20 this month');
   expect((await rowOf(ui, SUPABASE_CARD)).said).toBe('Pro · $25/mo · SUPABASE_URL');
   expect(stored.at(-1)).toMatchObject([
-    'fields-v3',
-    { ...FIELDS, row: { vercel: ['plan', 'cost'], service: ['price', 'env'] } },
+    'fields-v4',
+    { ...FIELDS, row: { vercel: ['plan', 'cost'], service: ['status', 'price', 'env'] } },
   ]);
   await ui.unmount();
 });
@@ -1016,7 +1030,7 @@ test("says it can't read a service's billing, in its row and on its card, and no
   const vercel = { ...FOUND_VERCEL, serviceId: cardId(5) };
   const cards = [found, planned, entered, billed, vercel];
   engine(on, [], withCards(cards), [], undefined, undefined, undefined, {
-    kept: { 'fields-v3': { ...FIELDS, project: { vercel: ['plan'], service: ['price'] } } },
+    kept: { 'fields-v4': { ...FIELDS, project: { vercel: ['plan'], service: ['price'] } } },
   });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });

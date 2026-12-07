@@ -1,7 +1,8 @@
 // @ts-check
 // Reads the repo on this computer for what it names: its packages (package.json, requirements.txt,
 // pyproject.toml, Pipfile), the env var names its code and `.env.example` use, the addresses its code
-// calls, its config files, linked project IDs, and its Git remote and commit. A test, an example or a
+// calls, its config files, linked project IDs, the Actions and the secret and env var names its GitHub
+// workflows use (ADR 0101), and its Git remote and commit. A test, an example or a
 // comment only mentions a service, so it is left out (ADR 0093). It never opens a `.env` file, a key,
 // a certificate or a credentials file, and never keeps a value: only names, paths and line numbers.
 // It changes nothing and sends nothing.
@@ -169,6 +170,12 @@ const HOSTS = CATALOG.flatMap((rule) => rule.hosts ?? []).map((host) => host.rep
 const CALLED = new RegExp(`//(${HOSTS.join('|')})(?:/[\\w$'"\`{]|(?<=hc-ping\\.com)(?![.-]?\\w))`, 'g');
 const COMMENT = /^\s*(?:\/\/|\/?\*|\{\/\*|<!--|#\s)/;
 const CONFIG_FILES = CATALOG.flatMap((rule) => rule.configFiles ?? []);
+// A GitHub workflow: an Action it uses, as `owner/name/path` without its version, and the names it
+// gives secrets, `${{ secrets.NAME }}`, and env vars, an upper-case key such as `env:`'s.
+const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+const USES = /^\s*(?:-\s*)?uses:\s*["']?([\w.-]+\/[^@\s"'#]+)/;
+const SECRETS = /\bsecrets\.([A-Za-z_]\w*)/g;
+const KEY = /^\s+([A-Z][A-Z0-9_]*)\s*:/;
 
 /** The packages a manifest names, with their lines. @param {string} name @param {string} text */
 function packagesIn(name, text) {
@@ -315,7 +322,8 @@ export function scanRepo(root) {
     const template = TEMPLATES.has(name.toLowerCase());
     const source = SOURCE.test(name) && !name.endsWith('.min.js');
     const linkedFile = LINKED_FILES.some((file) => isFileAt(path, file));
-    if (!manifest && !template && !source && !linkedFile) continue;
+    const workflow = WORKFLOW.test(path);
+    if (!manifest && !template && !source && !linkedFile && !workflow) continue;
     let text;
     try {
       if (statSync(join(root, path)).size > MAX_BYTES) continue;
@@ -345,6 +353,12 @@ export function scanRepo(root) {
         }
         for (const match of line.matchAll(CALLED))
           if (match[1]) signals.push({ signal: 'host_reference', path, line: index + 1, detail: match[1] });
+      }
+      if (workflow && !/^\s*#/.test(line)) {
+        const used = USES.exec(line)?.[1];
+        if (used) signals.push({ signal: 'ci_action', path, line: index + 1, detail: used });
+        const names = new Set([KEY.exec(line)?.[1], ...[...line.matchAll(SECRETS)].map((match) => match[1])]);
+        for (const name of names) if (name) references.push({ name, path, line: index + 1 });
       }
     });
     if (linkedFile) {

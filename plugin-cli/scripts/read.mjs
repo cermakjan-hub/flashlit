@@ -8,12 +8,12 @@
 // the `always` flags, which can name this computer's folders.
 
 import { spawn } from 'node:child_process';
-import { closeSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { atLeast, findOnPath, run, statusOf, versionOf } from './cli.mjs';
 import { isObject, readingFiles, readJson, rmQuietly, writeJson } from './local.mjs';
 import { checked, installOf, pinnedGet, PLAIN, runOptions } from './recipe.mjs';
+import { stepsCovered } from './yes.mjs';
 
 const MAX_PAGES = 50;
 /** A key `{ "*": true }` keeps, of an object keyed by names nobody knows ahead. */
@@ -60,16 +60,21 @@ export class Failure extends Error {
 }
 
 /**
- * Keeps only the fields a recipe names: `true` keeps a plain value, `{…}` the named fields of an
- * object, `[…]` each item of a list, and `{ "*": … }` every key of an object keyed by names nobody
- * knows ahead, up to 100 of them, each a plain name. Anything not named, and any object where a
- * plain value is expected, is dropped.
+ * Keeps only the fields a recipe names: `true` keeps a plain value, `"address"` a web address cut to
+ * its origin and path, without the sign-in, query or fragment that could hold a token, `{…}` the named
+ * fields of an object, `[…]` each item of a list, and `{ "*": … }` every key of an object keyed by
+ * names nobody knows ahead, up to 100 of them, each a plain name. Anything not named, and any object
+ * where a plain value is expected, is dropped.
  * @param {unknown} value @param {unknown} shape
  * @returns {unknown}
  */
 export function keep(value, shape) {
   if (shape === true)
     return value === null || ['string', 'number', 'boolean'].includes(typeof value) ? value : undefined;
+  if (shape === 'address') {
+    const url = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null;
+    return url && ['https:', 'http:'].includes(url.protocol) ? `${url.origin}${url.pathname}` : undefined;
+  }
   if (Array.isArray(shape))
     return Array.isArray(value)
       ? value.map((item) => keep(item, shape[0])).filter((item) => item !== undefined)
@@ -195,18 +200,37 @@ function answersOf(recipe, step, answers) {
 const itemPaths = (step) =>
   [...JSON.stringify([step.api, step.query, step.command]).matchAll(/\{item\.([\w.]+)\}/g)].map((found) => found[1]);
 
+/** A step's `here`, `github.com/{item.owner.login}/{item.name}`, filled from an item. @param {string} text @param {any} item */
+const filled = (text, item) => text.replace(/\{item\.([\w.]+)\}/g, (_, path) => String(at(item, path) ?? ''));
+
 /**
- * Whether a step for each item runs for this one: it has one of the fields `where` names, its name is
- * under none of the domains in `notUnder`, and every value it takes from the item is one plain word.
- * @param {any} step @param {any} item
+ * Whether a step for each item runs for this one: it has one of the fields `where` names and none of
+ * those `not` names, its `recent.by` date is within `recent.days` of the reading, its name is under
+ * none of the domains in `notUnder`, and every value it takes from the item is one plain word.
+ * @param {any} step @param {any} item @param {Date} now
  */
-const runsFor = (step, item) =>
+const runsFor = (step, item, now) =>
   (!step.where || step.where.some((/** @type {string} */ field) => item[field])) &&
+  !step.not?.some((/** @type {string} */ field) => item[field]) &&
+  (!step.recent || Date.parse(String(item[step.recent.by])) >= now.getTime() - step.recent.days * 86_400_000) &&
   (!step.notUnder || !step.notUnder.some((/** @type {string} */ end) => String(item.name).endsWith(`.${end}`))) &&
   itemPaths(step).every((path) => {
     const value = at(item, path);
     return (typeof value === 'string' || typeof value === 'number') && PLAIN.test(String(value));
   });
+
+/**
+ * The items a step for each runs for, and with `newest`, only the `most` of them latest by their `by`
+ * field, such as the 30 repositories pushed to last, so a reading costs the same however many there
+ * are. Flashlit's connector picks the same ones.
+ * @param {any} step @param {any[]} items @param {Date} now
+ */
+const runFor = (step, items, now) => {
+  const runs = items.filter((item) => runsFor(step, item, now));
+  if (!step.newest) return runs;
+  const latest = (/** @type {any} */ item) => String(item[step.newest.by] ?? '');
+  return runs.sort((a, b) => (latest(a) < latest(b) ? 1 : latest(a) > latest(b) ? -1 : 0)).slice(0, step.newest.most);
+};
 
 /**
  * An answer with only the account's own items, when its step lists every account's and names the
@@ -246,12 +270,18 @@ const needsAccount = (step) =>
  * which say whether it is one of a list, filled in as `{account}`, or the person's own, where
  * `{account}` is empty. A step that lists every account's items keeps only this account's (`owner`).
  * With `part`, only the steps the recipe reads `later`, or only the others; a
- * later step takes the items and accounts from `known`, the answers the first part got. `yes` is how
- * far the person's yes goes: a step that needs more of one doesn't run (`yes.mjs`).
+ * later step takes the items and accounts from `known`, the answers the first part got. A step with
+ * `here` is read later but for the item that is the repo here, `remote`, such as `github.com/acme/app`,
+ * which is read first. `yes` is how far the person's yes goes: a step that needs more of one doesn't
+ * run (`yes.mjs`).
+ *
+ * A step for each item of several steps (`each` a list) takes the items of all of them. One for each
+ * item of a step that itself runs for each item finds the item that one ran for under `of`, and with
+ * `first`, takes only so many items of each answer, as a repository's newest deployment.
  * @param {Cli} cli @param {string} account @param {Date} now @param {'first' | 'later'} [part]
- * @param {Answer[]} [known] @param {number} [yes]
+ * @param {Answer[]} [known] @param {number} [yes] @param {string | null} [remote]
  */
-export async function readAccount(cli, account, now, part, known = [], yes = cli.recipe.yes) {
+export async function readAccount(cli, account, now, part, known = [], yes = cli.recipe.yes, remote = null) {
   if (!PLAIN.test(account)) throw new Error('The account to read is not one plain word.');
   const day = (/** @type {number} */ ms) => new Date(ms).toISOString().slice(0, 10);
   // The last 32 days, as Flashlit reads them back: above a month, so the first day of a monthly
@@ -265,17 +295,24 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
     untilIso: now.toISOString(),
     lastMonthStart: day(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)),
     today: day(now.getTime()),
+    year: String(now.getUTCFullYear()),
+    month: String(now.getUTCMonth() + 1),
   };
   /** @type {any[]} */
   const recipeReads = cli.recipe.reads;
-  // A step for each item needs an earlier step that lists items, checked before anything runs.
+  /** The earlier steps whose items a step runs for. @param {any} step @returns {any[]} */
+  const sourcesOf = (step) =>
+    [step.each ?? []].flat().map((name) => recipeReads.find((earlier) => earlier.name === name));
+  // A step for each item needs earlier steps that list items, checked before anything runs.
   recipeReads.forEach((step, index) => {
-    if (step.each && !recipeReads.slice(0, index).some((earlier) => earlier.name === step.each && earlier.items))
+    if (sourcesOf(step).some((source) => !source?.items || recipeReads.indexOf(source) >= index))
       throw new Error(`The recipe's step "${String(step.name)}" lists no items.`);
   });
-  const reads = recipeReads.filter(
-    (step) => (step.yes ?? 1) <= yes && (part === undefined || Boolean(step.later) === (part === 'later')),
+  const reads = stepsCovered(cli.recipe, yes).filter(
+    (step) => part === undefined || step.here !== undefined || Boolean(step.later) === (part === 'later'),
   );
+  /** @type {WeakMap<Answer, any>} The item each answer of a step for each item was read for. */
+  const readFor = new WeakMap();
   // Once a step fails, the reading fails, so the other steps start no new run.
   const stop = { failed: false };
   const watched = (/** @type {Promise<Answer[]>} */ promise) =>
@@ -306,28 +343,43 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
       ordered.set(step.name, running);
       continue;
     }
-    const source = step.each ? recipeReads.find((earlier) => earlier.name === step.each) : undefined;
-    const items = source
-      ? (ordered.get(source.name) ?? Promise.resolve(answersOf(cli.recipe, source, known))).then((got) =>
-          got.flatMap((answer) => {
-            const found = answer.status === 200 ? at(answer.body, source.items) : undefined;
-            return Array.isArray(found) ? found : [];
-          }),
-        )
-      : undefined;
+    const sources = sourcesOf(step);
+    const items =
+      sources.length > 0
+        ? Promise.all(
+            sources.map((source) => ordered.get(source.name) ?? Promise.resolve(answersOf(cli.recipe, source, known))),
+          ).then((got) =>
+            got.flatMap((answers, index) =>
+              answers.flatMap((answer) => {
+                const found = answer.status === 200 ? at(answer.body, sources[index].items) : undefined;
+                const parent = readFor.get(answer);
+                const list = Array.isArray(found) ? found.slice(0, step.first) : [];
+                return parent ? list.map((item) => ({ ...item, of: parent })) : list;
+              }),
+            ),
+          )
+        : undefined;
     const reading = (async () => {
-      const filled = needsAccount(step) ? await listed : { kind: undefined, values };
-      if (step.for !== undefined && step.for !== filled.kind) return [];
-      if (!items) return follow(cli, step, filled.values, stop);
+      const filledIn = needsAccount(step) ? await listed : { kind: undefined, values };
+      if (step.for !== undefined && step.for !== filledIn.kind) return [];
+      if (!items) return follow(cli, step, filledIn.values, stop);
+      // Read first for the repo here, later for the others. GitHub keeps a name's case; a remote has none.
+      const here = remote?.toLowerCase();
+      const runs = runFor(step, await items, now).filter(
+        (item) =>
+          step.here === undefined ||
+          part === undefined ||
+          (filled(step.here, item).toLowerCase() === here) === (part === 'first'),
+      );
       const each = await Promise.all(
-        (await items)
-          .filter((item) => runsFor(step, item))
-          .map((item) => {
-            /** @type {Record<string, string>} */
-            const own = {};
-            for (const path of itemPaths(step)) own[`item.${String(path)}`] = String(at(item, path));
-            return follow(cli, step, { ...filled.values, ...own }, stop);
-          }),
+        runs.map(async (item) => {
+          /** @type {Record<string, string>} */
+          const own = {};
+          for (const path of itemPaths(step)) own[`item.${String(path)}`] = String(at(item, path));
+          const got = await follow(cli, step, { ...filledIn.values, ...own }, stop);
+          for (const answer of got) readFor.set(answer, item);
+          return got;
+        }),
       );
       return each.flat();
     })();
@@ -354,13 +406,15 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
 // file names that run's process while it reads, and the person's no to the provider meanwhile.
 
 /**
- * Starts reading one provider in the background, in place of any reading of it kept before.
- * @param {string} self @param {string} folder @param {string} id
+ * Starts reading one provider in the background, in place of any reading of it kept before. `remote`
+ * is the repo here's, whose own items are read first.
+ * @param {string} self @param {string} folder @param {string} id @param {string | null} remote
  */
-export function readAhead(self, folder, id) {
+export function readAhead(self, folder, id, remote) {
   const files = readingFiles(id);
   rmQuietly(join(folder, files.kept));
-  const child = spawn(process.execPath, [self, 'read', '--keep', '--provider', id, '--data', folder], {
+  const args = [self, 'read', '--keep', '--provider', id, '--data', folder, ...(remote ? ['--repo', remote] : [])];
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
@@ -395,12 +449,19 @@ export function endReadAhead(folder, id) {
   rmQuietly(join(folder, files.kept));
 }
 
-/** Waits, up to two minutes, while a reading of the provider started ahead still reads. @param {string} folder @param {string} id */
-export async function untilReadAhead(folder, id) {
+/**
+ * Waits, up to `ms`, while a reading of the provider started ahead still reads; whether it ended. Its
+ * marker goes once it ended, never while it reads on, so a no meanwhile still cancels it and `send`
+ * still waits.
+ * @param {string} folder @param {string} id
+ */
+export async function untilReadAhead(folder, id, ms = 120_000) {
   const ahead = join(folder, readingFiles(id).ahead);
-  const until = Date.now() + 120_000;
+  const until = Date.now() + ms;
   while (alive(readJson(ahead)?.pid) && Date.now() < until) await new Promise((done) => setTimeout(done, 300));
+  if (alive(readJson(ahead)?.pid)) return false;
   rmQuietly(ahead);
+  return true;
 }
 
 /**
@@ -422,7 +483,8 @@ export async function addLater(cli, folder) {
   if (!isObject(kept) || !Array.isArray(kept.answers) || !isObject(marker)) return;
   if (marker.readAt !== kept.readAt || marker.done) return;
   const readAt = new Date(String(kept.readAt));
-  const later = await readAccount(cli, String(kept.account), readAt, 'later', kept.answers, kept.yes ?? 1);
+  const remote = typeof kept.remote === 'string' ? kept.remote : null;
+  const later = await readAccount(cli, String(kept.account), readAt, 'later', kept.answers, kept.yes ?? 1, remote);
   // A newer reading kept meanwhile has later steps of its own, and one dropped, as on the person's
   // no, stays dropped.
   const now = readJson(join(folder, files.kept));
@@ -516,9 +578,12 @@ async function follow(cli, step, values, stop = { failed: false }) {
             .map((line) => keep(json(line, cli.recipe), step.keep)),
           step.group,
         )
-      : keep(
-          all ? { [all]: allPages(result.stdout, recipe, all) } : parse(result.stdout, step.items, recipe),
-          step.keep,
+      : grouped(
+          keep(
+            all ? { [all]: allPages(result.stdout, recipe, all) } : parse(result.stdout, step.items, recipe),
+            step.keep,
+          ),
+          step,
         );
     answers.push({ args, status, body, ...(step.lines ? { lines: true } : {}) });
     const next = step.page && !all ? at(body, step.page.next) : undefined;
@@ -590,6 +655,12 @@ function group(lines, rule) {
   return [...sums.values()];
 }
 
+/** An answer whose step groups its `items`, as GitHub's month of billing lines, with them summed. @param {any} body @param {any} step */
+const grouped = (body, step) =>
+  step.group && Array.isArray(body?.[step.items])
+    ? { ...body, [step.items]: group(body[step.items], step.group) }
+    : body;
+
 /**
  * A CLI's answer as JSON. A parse error would quote the answer, so the error says only which CLI.
  * @param {string} text @param {any} recipe
@@ -630,101 +701,11 @@ function parse(text, items, recipe) {
   return Array.isArray(value) && items ? { [items]: value } : value;
 }
 
-/**
- * Starts the CLI's own sign-in, which opens the person's browser at the provider, and answers the
- * address and code it printed. The plugin never sees what the CLI keeps. A CLI whose sign-in asks
- * questions of its own in a terminal (`signIn.terminal`) isn't started: the answer names the command
- * for the person to run there.
- * @param {Cli} cli
- * @returns {Promise<{ url: string | null, code: string | null, terminal?: string }>}
- */
-export async function signIn(cli) {
-  const { signIn: how } = cli.recipe;
-  if (how.terminal) return { url: null, code: null, terminal: [cli.recipe.cli, ...how.args].join(' ') };
-  const { login } = readingFiles(cli.recipe.id);
-  const log = join(cli.folder, `${login}.log`);
-  const started = readJson(join(cli.folder, `${login}.json`));
-  if (!alive(started?.pid)) {
-    const out = openSync(log, 'w', 0o600);
-    const { clear, set } = runOptions(cli.recipe, cli.folder);
-    /** @type {Record<string, string>} */
-    const env = { ...set };
-    for (const [name, value] of Object.entries(process.env)) {
-      const upper = name.toUpperCase();
-      if (value !== undefined && !upper.startsWith('CI') && !clear.some((prefix) => upper.startsWith(prefix)))
-        env[name] ??= value;
-    }
-    const child = spawn(cli.program.file, [...cli.program.prefix, ...cli.recipe.signIn.args], {
-      cwd: cli.folder,
-      env,
-      detached: true,
-      shell: false,
-      windowsHide: true,
-      stdio: ['ignore', out, out],
-    });
-    closeSync(out);
-    child.unref();
-    writeJson(join(cli.folder, `${login}.json`), { pid: child.pid, startedAt: new Date().toISOString() });
-  }
-  for (let waited = 0; waited < 20_000; waited += 250) {
-    const found = approvalIn(log, cli.recipe.signIn.host);
-    if (found.url) return found;
-    await new Promise((done) => setTimeout(done, 250));
-  }
-  return approvalIn(log, cli.recipe.signIn.host);
-}
-
-/** Waits up to 90 seconds for the sign-in: the accounts it sees once it's done, null if it ended without. @param {Cli} cli */
-export async function signedIn(cli) {
-  const { login } = readingFiles(cli.recipe.id);
-  for (let waited = 0; waited <= 90_000; waited += 3000) {
-    try {
-      const seen = await accounts(cli);
-      rmQuietly(join(cli.folder, `${login}.json`));
-      rmQuietly(join(cli.folder, `${login}.log`));
-      return seen;
-    } catch (error) {
-      if (!(error instanceof Failure)) throw error;
-    }
-    if (!alive(readJson(join(cli.folder, `${login}.json`))?.pid)) return null;
-    await new Promise((done) => setTimeout(done, 3000));
-  }
-  return undefined;
-}
-
-/** Whether a process is still running. */
-const alive = (/** @type {unknown} */ pid) => {
+/** Whether a process is still running, such as a reading ahead or a CLI's sign-in. */
+export const alive = (/** @type {unknown} */ pid) => {
   try {
     return typeof pid === 'number' && process.kill(pid, 0);
   } catch {
     return false;
   }
 };
-
-/**
- * The approval address the sign-in printed, on the provider's own host, and its code: in the address,
- * after "enter" (Vercel), or after "one-time code:" (gh's "! First copy your one-time code: …").
- * @param {string} log @param {string} host
- */
-export function approvalIn(log, host) {
-  let printed = '';
-  try {
-    printed = readFileSync(log, 'utf8');
-  } catch {
-    // Nothing printed yet.
-  }
-  for (const candidate of printed.match(/https:\/\/[^\s"'<>]+/g) ?? []) {
-    try {
-      const url = new URL(candidate);
-      if (url.hostname !== host && !url.hostname.endsWith(`.${host}`)) continue;
-      const code =
-        url.searchParams.get('user_code') ??
-        /(?:enter|one-time code:?)\s+([A-Z0-9]{4}-[A-Z0-9]{4})/i.exec(printed)?.[1] ??
-        null;
-      return { url: url.toString(), code: code && /^[A-Za-z0-9-]{4,20}$/.test(code) ? code : null };
-    } catch {
-      // Not an address.
-    }
-  }
-  return { url: null, code: null };
-}

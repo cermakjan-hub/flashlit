@@ -3,6 +3,10 @@
   "name": "GitHub",
   "cli": "gh",
   "minimumVersion": "2.88.1",
+  "connectOrder": {
+    "rank": 1,
+    "why": "its reading shows the services a repository runs on, such as the host that deploys it, which the setup then asks about too (ADR 0101)"
+  },
   "install": {
     "win32": "winget install --id GitHub.cli",
     "darwin": "brew install gh",
@@ -62,12 +66,31 @@
   },
   "resources": ["own repositories", "organization repositories"],
   "sends": "with their names, visibility, default branch, homepage, last push and main language, and each GitHub Pages site's custom domain",
+  "yes": 3,
+  "more": {
+    "2": {
+      "what": "GitHub's traces of the 30 repositories pushed to last within a year that aren't archived or forks: the apps that checked or posted on the latest commit and made the 20 latest deployments, such as Vercel's, the newest deployment's address, and the names of the Actions secrets, never their values",
+      "can": "show the services each repository runs on that its files don't name, such as the host that deploys it, and offer to connect them",
+      "says": "add GitHub's traces"
+    },
+    "3": {
+      "what": "your own account's GitHub plan by name, and this month's billing report of it: each day's use and cost by SKU and repository",
+      "can": "show your GitHub plan, and what each repository's Actions minutes, storage and the rest cost this month",
+      "says": "add GitHub's billing",
+      "scope": {
+        "name": "user",
+        "args": ["auth", "refresh", "--hostname", "github.com", "--scopes", "user"],
+        "allows": "Your gh login needs GitHub's user scope for it, which gh asks you to approve in your browser; that scope also lets gh change your GitHub profile, which Flashlit never does."
+      }
+    }
+  },
   "reads": [
     {
       "name": "user",
-      "why": "who gh is signed in as: your own GitHub account",
+      "why": "who gh is signed in as: your own GitHub account, and from the yes to GitHub's billing on, its plan's name",
       "api": "/user",
-      "keep": { "id": true, "login": true }
+      "keep": { "id": true, "login": true },
+      "keepMore": { "3": { "plan": { "name": true } } }
     },
     {
       "name": "organizations",
@@ -131,19 +154,111 @@
     },
     {
       "name": "Pages site",
-      "why": "the custom domain of each of your repositories' GitHub Pages sites, and whether its certificate is approved",
-      "each": "own repositories",
+      "why": "the custom domain of each repository's GitHub Pages site, and whether its certificate is approved",
+      "each": ["own repositories", "organization repositories"],
       "where": ["has_pages"],
       "api": "/repos/{item.owner.login}/{item.name}/pages",
       "keep": { "cname": true, "https_certificate": { "state": true } }
     },
     {
-      "name": "organization Pages site",
-      "why": "the custom domain of each of the organization's GitHub Pages sites, and whether its certificate is approved",
-      "each": "organization repositories",
-      "where": ["has_pages"],
-      "api": "/repos/{item.owner.login}/{item.name}/pages",
-      "keep": { "cname": true, "https_certificate": { "state": true } }
+      "name": "checks",
+      "why": "the apps that checked the default branch's latest commit, by name, such as Vercel's: GitHub's traces, read for the 30 repositories pushed to last within a year that aren't archived or forks, this repo's first",
+      "yes": 2,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "api": "/repos/{item.owner.login}/{item.name}/commits/{item.default_branch}/check-suites",
+      "query": { "per_page": "100" },
+      "keep": { "check_suites": [{ "app": { "slug": true } }] }
+    },
+    {
+      "name": "statuses",
+      "why": "who posted a status on that commit, such as Railway's bot, and the address it links to, cut to its host and path",
+      "yes": 2,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "api": "/repos/{item.owner.login}/{item.name}/commits/{item.default_branch}/status",
+      "query": { "per_page": "100" },
+      "keep": { "statuses": [{ "creator": { "login": true }, "target_url": "address" }] }
+    },
+    {
+      "name": "deployments",
+      "why": "who made the 20 latest deployments, such as Vercel's bot or Render's app, and whether to production",
+      "yes": 2,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "api": "/repos/{item.owner.login}/{item.name}/deployments",
+      "query": { "per_page": "20" },
+      "items": "deployments",
+      "keep": {
+        "deployments": [
+          {
+            "id": true,
+            "production_environment": true,
+            "creator": { "login": true },
+            "performed_via_github_app": { "slug": true }
+          }
+        ]
+      }
+    },
+    {
+      "name": "deployment address",
+      "why": "the newest deployment's address and its log's, cut to their host and path",
+      "yes": 2,
+      "each": "deployments",
+      "first": 1,
+      "here": "github.com/{item.of.owner.login}/{item.of.name}",
+      "api": "/repos/{item.of.owner.login}/{item.of.name}/deployments/{item.id}/statuses",
+      "query": { "per_page": "1" },
+      "items": "statuses",
+      "keep": { "statuses": [{ "environment_url": "address", "log_url": "address" }] }
+    },
+    {
+      "name": "secrets",
+      "why": "the names of the repository's Actions secrets; GitHub never gives their values",
+      "yes": 2,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "api": "/repos/{item.owner.login}/{item.name}/actions/secrets",
+      "query": { "per_page": "100" },
+      "keep": { "secrets": [{ "name": true }] }
+    },
+    {
+      "name": "billing",
+      "why": "this month's billing report of your own account, summed here to a line a day for each SKU, unit and repository: its quantity, gross amount and discount",
+      "yes": 3,
+      "for": "personal",
+      "api": "/users/{account.slug}/settings/billing/usage",
+      "query": { "year": "{year}", "month": "{month}" },
+      "items": "usageItems",
+      "group": {
+        "by": ["day:date", "sku", "unitType", "repositoryName"],
+        "sum": ["quantity", "grossAmount", "discountAmount"]
+      },
+      "keep": {
+        "usageItems": [
+          {
+            "date": true,
+            "sku": true,
+            "unitType": true,
+            "quantity": true,
+            "grossAmount": true,
+            "discountAmount": true,
+            "repositoryName": true
+          }
+        ]
+      }
     }
   ]
 }

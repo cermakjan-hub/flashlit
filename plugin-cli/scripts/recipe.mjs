@@ -66,8 +66,13 @@ export const words = (found) => ({
 export function checkRecipe(found) {
   if (found.api) pinnedGet(found.api.method);
   // Signing a CLI out can revoke the person's login everywhere on the computer, as `gh auth logout`
-  // does, whatever folder the CLI's settings are in.
-  for (const args of [found.signIn?.args ?? [], ...found.reads.map((/** @type {any} */ step) => step.command ?? [])]) {
+  // does, whatever folder the CLI's settings are in. A scope's command adds to the login it has.
+  const scopes = Object.values(found.more ?? {}).map((/** @type {any} */ more) => more.scope?.args ?? []);
+  for (const args of [
+    found.signIn?.args ?? [],
+    ...scopes,
+    ...found.reads.map((/** @type {any} */ step) => step.command ?? []),
+  ]) {
     if (args.some((/** @type {unknown} */ arg) => /^(?:log|sign)-?out$/i.test(String(arg))))
       throw new Error('The recipe signs its CLI out, which it never does.');
   }
@@ -89,7 +94,7 @@ export function checkRecipe(found) {
  * @param {unknown} shape @param {string} [prefix] @returns {string[]}
  */
 export function keptPaths(shape, prefix = '') {
-  if (shape === true) return [prefix];
+  if (shape === true || shape === 'address') return [prefix];
   if (Array.isArray(shape)) return keptPaths(shape[0], `${prefix}[]`);
   if (!isObject(shape)) return [];
   return Object.entries(shape).flatMap(([name, inner]) => keptPaths(inner, prefix ? `${prefix}.${name}` : name));

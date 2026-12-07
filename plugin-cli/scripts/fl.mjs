@@ -42,7 +42,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { findOnPath } from './cli.mjs';
-import { cliStep, installStep, loginStep, signInHere } from './cli-steps.mjs';
+import { cliStep, installStep, loginStep, scopeStep, signInHere } from './cli-steps.mjs';
 import { BROWSER_NEXT, cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
 import { foundDomains } from './domains.mjs';
@@ -64,12 +64,14 @@ import {
   clear as clearSetup,
   finish as finishSetup,
   nextQuestion,
+  offerSeen,
   scanAnswer,
   step,
+  untilShown,
 } from './setup.mjs';
 import * as flashlit from './flashlit.mjs';
 import { autoUpdate, update } from './updates.mjs';
-import { answerMore, covered, moreToAsk } from './yes.mjs';
+import { answerMore, covered, firstYes, moreToAsk } from './yes.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 /** The provider a form from version 0.10 names: it read Vercel alone. */
@@ -109,6 +111,9 @@ async function main(data) {
   let organization = config?.organizations[0] ?? null;
   const place = repoAt(dir);
   const key = repoKey(place);
+  // A reading the setup started ahead runs in the data folder, and is told the repo it reads first.
+  const told = String(valueOf('--repo'));
+  const remote = place.remote ?? (/^[\w.-]+(?:\/[\w.-]+){2}$/.test(told) ? told : null);
 
   /** The repo's scan and the questions after it (`setup.mjs`); `said` names the providers the person said it runs on. */
   const scanHere = (/** @type {string[]} */ said = []) =>
@@ -143,7 +148,7 @@ async function main(data) {
   };
 
   /** Where `provider.mjs` reads and sends from. @returns {import('./provider.mjs').Here} */
-  const here = () => ({ data, key, self: SELF, config, organization, base, keepView });
+  const here = () => ({ data, key, remote, self: SELF, config, organization, base, keepView });
 
   /** The setup's end: this project's keys and the domains, also where nothing was asked about them. */
   const ended = (/** @type {string} */ say, reads = chosenHere().length > 0, refused = false) => {
@@ -215,6 +220,11 @@ async function main(data) {
       // The person's answer about connecting a provider's CLI, asked on its own before the one question
       // that sends (round 5): `--connect <id>` sets the CLI up here, `--skip <id>` leaves it out.
       const id = valueOf('--connect') ?? valueOf('--skip');
+      // After `said`, the providers GitHub's reading kept here shows of this repo, then what comes next.
+      const thenAsk = (/** @type {string[]} */ ...said) => {
+        const seen = offerSeen(data, key, place.remote);
+        return print({ say: [...said, seen].filter(Boolean).join('\n'), ...nextQuestion(data, key) });
+      };
       if (id !== undefined) {
         if (!hasRecipe(id)) return answer(`Flashlit reads ${list(recipeIds())} through their CLIs.`, 'stop');
         const { name } = recipe(id);
@@ -226,7 +236,7 @@ async function main(data) {
           cancelReadAhead(data, id);
           local.rmQuietly(join(data, files.later));
           local.rmQuietly(join(data, files.kept));
-          return print({ say: `${String(name)} is left out: nothing of it is read.`, ...nextQuestion(data, key) });
+          return thenAsk(`${String(name)} is left out: nothing of it is read.`);
         }
         const first = await next(id);
         // Signed out: its sign-in opens, as the question said, and this run waits for it (round 6).
@@ -234,14 +244,15 @@ async function main(data) {
         if (then.next !== 'send') return print(then);
         const account = 'account' in then && typeof then.account === 'string' ? ` to ${then.account}` : '';
         const accountId = 'accountId' in then && typeof then.accountId === 'string' ? then.accountId : null;
-        askAbout(data, key, 'setup', id, accountId, recipe(id).yes);
+        askAbout(data, key, 'setup', id, accountId, firstYes(recipe(id)));
         step(data, 'providers', 'done', `${String(name)} is connected`);
-        // Read while the person reads the question: it sends nothing, and `send` then only sends.
-        readAhead(SELF, data, id);
-        return print({
-          say: `${String(name)} is connected through your ${String(name)} CLI, signed in${account}. I'm reading your ${String(name)} ${words(recipe(id)).account} here while you decide; nothing is shared before your yes.`,
-          ...nextQuestion(data, key),
-        });
+        // Read while the person reads the question: it sends nothing, and `send` then only sends. A
+        // provider whose reading shows others, as GitHub's does, is read this far first (`untilShown`).
+        readAhead(SELF, data, id, place.remote);
+        return thenAsk(
+          `${String(name)} is connected through your ${String(name)} CLI, signed in${account}. I'm reading your ${String(name)} ${words(recipe(id)).account} here while you decide; nothing is shared before your yes.`,
+          await untilShown(data, id),
+        );
       }
       // On a yes, from an older skill: each provider's CLI's steps, then the send.
       step(data, 'answer', 'done', 'You approved what is shared');
@@ -348,6 +359,9 @@ async function main(data) {
             answers.push(answered);
             continue;
           }
+          // A yes to reads that need a scope the CLI's login lacks starts its CLI's command that adds
+          // it first, so its code is there to approve while the reading runs.
+          const scope = more === 'yes' ? await scopeStep(data, id) : null;
           const agreed = covered(data, id);
           try {
             const shared = local.panelFile(data).answers[id]?.account ?? null;
@@ -360,7 +374,13 @@ async function main(data) {
             });
             // What a newer recipe reads is asked about once, after the reading the yes already covers.
             const asked = got.next === 'done' ? moreToAsk(data, found) : null;
-            answers.push(asked ? { ...got, next: 'confirm_more', confirm: asked.question } : got);
+            answers.push(
+              scope && got.next === 'done'
+                ? { ...got, ...scope, say: `${got.say} ${scope.say}` }
+                : asked
+                  ? { ...got, next: 'confirm_more', confirm: asked.question }
+                  : got,
+            );
           } catch (error) {
             // Its class says whose move it is (ADR 0083): the panel shows it as a quiet line or a warning.
             const { problem, message } = failure(error, String(found.name));

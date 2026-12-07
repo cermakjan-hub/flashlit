@@ -1,7 +1,9 @@
 // @ts-check
 // Recognizes the services a repo uses from what `scan.mjs` found, by the catalog in `catalog.json`:
-// a package, an env var name, a config file, an address it calls, a linked project ID or the Git
-// remote. A database engine, such as PostgreSQL, is a technology and not in it (ADR 0093). Each finding
+// a package, an env var name, a config file, an address it calls, a linked project ID, an Action its
+// workflows use or the Git remote. A database engine, such as PostgreSQL, is a technology and not in
+// it (ADR 0093), and a tool the team works with, such as Claude Code's review, counts by nothing its
+// workflows name (ADR 0101). Each finding
 // keeps its evidence (file, line, and the name that matched) and the env var names it uses, never a
 // value. Text shaped like a key is left out.
 
@@ -9,7 +11,7 @@ import { CATALOG, isFileAt, pypi, scanRepo } from './scan.mjs';
 import { looksSecret } from './flashlit.mjs';
 
 // Raised when what counts as a service changes: Flashlit keeps it with each scan.
-export const SCANNER_VERSION = 'simple-0.8.0';
+export const SCANNER_VERSION = 'simple-0.9.0';
 const MAX_EVIDENCE = 50;
 const MAX_USES = 50;
 
@@ -46,6 +48,14 @@ function matches(rule, found) {
       return (rule.configFiles ?? []).some((/** @type {string} */ file) => isFileAt(found.path, file));
     case 'host_reference':
       return (rule.hosts ?? []).includes(found.detail);
+    case 'ci_action': {
+      // GitHub reads an Action's owner and name in any case: `Cloudflare/wrangler-action` is Cloudflare's.
+      const used = found.detail.toLowerCase();
+      return (rule.github?.actions ?? []).some((/** @type {string} */ each) => {
+        const action = each.toLowerCase();
+        return used === action || used.startsWith(action.endsWith('/') ? action : `${action}/`);
+      });
+    }
     default:
       return false;
   }
@@ -91,9 +101,11 @@ export function detect(root) {
     const candidates = scanned.signals
       .filter((found) => matches(rule, found))
       .map(({ signal, path, line, detail }) => ({ signal, path, line, detail }));
-    const names = [...new Set(references.map((reference) => reference.name))].filter((name) => owns(rule, name));
+    // A tool's key in a workflow, such as Claude Code's, is the team's tool, not the app's service.
+    const own = rule.github?.devTool ? references.filter((each) => !each.path.startsWith('.github/')) : references;
+    const names = [...new Set(own.map((reference) => reference.name))].filter((name) => owns(rule, name));
     for (const name of names) {
-      const first = references.find((reference) => reference.name === name);
+      const first = own.find((reference) => reference.name === name);
       if (first) candidates.push({ signal: 'env_var', path: first.path, line: first.line, detail: name });
     }
     for (const hit of scanned.linked) {
@@ -138,7 +150,7 @@ export function detect(root) {
       strength: strong ? 'strong' : 'medium',
       source: 'scanner',
       evidence,
-      envVars: usages(references.filter((reference) => names.includes(reference.name))).slice(0, 100),
+      envVars: usages(own.filter((reference) => names.includes(reference.name))).slice(0, 100),
     });
   }
   // Each provider's project its files name, the first by path: Flashlit matches the repo to it.

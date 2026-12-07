@@ -15,14 +15,14 @@ import { shown } from './quote.mjs';
 import { accounts, Failure, findCli, markLater, readAccount, resourceCount, withLater } from './read.mjs';
 import { installOf, recipe, words } from './recipe.mjs';
 import { askAbout, askedAbout } from './setup.mjs';
-import { covered, sharedToo } from './yes.mjs';
+import { covered, firstYes, sharedToo } from './yes.mjs';
 
 export const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
 
 /**
- * Where a provider is read and sent from: the data folder, the repo's key, `fl.mjs`'s path for a run in
- * the background, this computer's connection, and how to keep Flashlit's view for the panel.
- * @typedef {{ data: string, key: string, self: string, config: local.Config | null,
+ * Where a provider is read and sent from: the data folder, the repo's key and remote, `fl.mjs`'s path for
+ * a run in the background, this computer's connection, and how to keep Flashlit's view for the panel.
+ * @typedef {{ data: string, key: string, remote: string | null, self: string, config: local.Config | null,
  *   organization: local.Organization | null, base: string, keepView: () => Promise<void> }} Here
  */
 
@@ -67,7 +67,7 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
   const chosen = Object.keys(config?.accounts[id] ?? {})[0];
   /** @type {Awaited<ReturnType<typeof accounts>>} */
   let seen = [];
-  /** @type {Awaited<ReturnType<typeof readAccount>> & { yes: number }} */
+  /** @type {Awaited<ReturnType<typeof readAccount>> & { yes: number, remote: string | null }} */
   let reading;
   try {
     if (!chosen) seen = await accounts(cli);
@@ -80,11 +80,12 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
       if (stale) throw new Refusal(OTHER_TEAM);
       send = false;
     }
-    // Without a yes, what is asked about is everything the recipe reads.
-    if (!send) yes = found.yes;
-    // Before the yes, the steps read later go on in the background, so the question comes sooner.
-    const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes);
-    reading = { ...read, yes };
+    // Without a yes, what is asked about is everything the recipe reads, but a scope's reads (`yes.mjs`).
+    if (!send) yes = firstYes(found);
+    // Before the yes, the steps read later go on in the background, so the question comes sooner; what
+    // they read of the repo here comes first.
+    const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes, here.remote);
+    reading = { ...read, yes, remote: here.remote };
     if (chosen) seen = await accounts(cli, reading.answers);
   } catch (error) {
     if (error instanceof Failure && error.status === 401) return signedOut(data, id);
@@ -134,7 +135,8 @@ export async function sendReading(here, id, asked, said = false) {
   const files = local.readingFiles(id);
   const kept = local.readJson(join(data, files.kept));
   if (!kept || !organization || kept.account !== asked.account || (kept.yes ?? 1) > asked.yes) return '';
-  const { yes: _, ...reading } = kept;
+  // How far the yes went and the repo read first are this computer's, not the reading's.
+  const { yes: _, remote: __, ...reading } = kept;
   const stored = await flashlit.sendReading(base, organization.key, reading);
   local.rmQuietly(join(data, files.kept));
   local.rmQuietly(join(data, files.later));

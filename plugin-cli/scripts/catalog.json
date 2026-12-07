@@ -15,7 +15,8 @@
         "field": "orgId",
         "pattern": "^(?:team|org)_[A-Za-z0-9]{8,64}$"
       }
-    ]
+    ],
+    "github": { "apps": ["vercel"], "domains": ["vercel.app"], "actions": ["amondnet/vercel-action"] }
   },
   {
     "id": "railway",
@@ -23,7 +24,12 @@
     "kind": "hosting",
     "packages": { "npm": ["@railway/cli"] },
     "envPrefixes": ["RAILWAY_"],
-    "configFiles": ["railway.json", "railway.toml"]
+    "configFiles": ["railway.json", "railway.toml"],
+    "github": {
+      "apps": ["railway-app"],
+      "domains": ["up.railway.app", "railway.com"],
+      "actions": ["bervProject/railway-deploy"]
+    }
   },
   {
     "id": "github",
@@ -47,7 +53,8 @@
     "packagePrefixes": ["@supabase/"],
     "envPrefixes": ["SUPABASE_", "NEXT_PUBLIC_SUPABASE_", "VITE_SUPABASE_", "PUBLIC_SUPABASE_"],
     "configFiles": ["supabase/config.toml"],
-    "linkedIds": [{ "kind": "project", "file": "supabase/.temp/project-ref", "pattern": "^[a-z]{20}$" }]
+    "linkedIds": [{ "kind": "project", "file": "supabase/.temp/project-ref", "pattern": "^[a-z]{20}$" }],
+    "github": { "apps": ["supabase"], "domains": ["supabase.co"], "actions": ["supabase/setup-cli"] }
   },
   {
     "id": "neon",
@@ -57,7 +64,8 @@
     "envPrefixes": ["NEON_"],
     "linkedIds": [
       { "kind": "project", "file": ".neon", "field": "projectId", "pattern": "^[a-z]+-[a-z]+-[a-z0-9]{6,8}$" }
-    ]
+    ],
+    "github": { "actions": ["neondatabase/"] }
   },
   {
     "id": "upstash",
@@ -89,7 +97,12 @@
         "field": "name",
         "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
       }
-    ]
+    ],
+    "github": {
+      "apps": ["cloudflare-workers-and-pages"],
+      "domains": ["pages.dev", "workers.dev"],
+      "actions": ["cloudflare/wrangler-action", "cloudflare/pages-action"]
+    }
   },
   {
     "id": "netlify",
@@ -106,28 +119,40 @@
         "field": "siteId",
         "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
       }
-    ]
+    ],
+    "github": {
+      "apps": ["netlify"],
+      "domains": ["netlify.app"],
+      "actions": ["netlify/actions", "nwtgck/actions-netlify"]
+    }
   },
   {
     "id": "fly",
     "name": "Fly.io",
     "kind": "hosting",
     "envPrefixes": ["FLY_"],
-    "configFiles": ["fly.toml"]
+    "configFiles": ["fly.toml"],
+    "github": {
+      "apps": ["fly-io"],
+      "domains": ["fly.dev"],
+      "actions": ["superfly/flyctl-actions", "superfly/fly-pr-review-apps"]
+    }
   },
   {
     "id": "render",
     "name": "Render",
     "kind": "hosting",
     "envPrefixes": ["RENDER_"],
-    "configFiles": ["render.yaml"]
+    "configFiles": ["render.yaml"],
+    "github": { "apps": ["render"], "domains": ["onrender.com"] }
   },
   {
     "id": "heroku",
     "name": "Heroku",
     "kind": "hosting",
     "envPrefixes": ["HEROKU_"],
-    "configFiles": ["heroku.yml"]
+    "configFiles": ["heroku.yml"],
+    "github": { "apps": ["heroku"], "domains": ["herokuapp.com"], "actions": ["akhileshns/heroku-deploy"] }
   },
   {
     "id": "aws",
@@ -135,7 +160,12 @@
     "kind": "hosting",
     "packages": { "npm": ["aws-sdk"], "pypi": ["boto3"] },
     "packagePrefixes": ["@aws-sdk/"],
-    "envNames": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"]
+    "envNames": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"],
+    "github": {
+      "apps": ["aws-amplify-*"],
+      "domains": ["amplifyapp.com"],
+      "actions": ["aws-actions/configure-aws-credentials"]
+    }
   },
   {
     "id": "stripe",
@@ -181,7 +211,8 @@
     "packages": { "npm": ["openai", "@ai-sdk/openai"], "pypi": ["openai"] },
     "envNames": ["OPENAI_API_KEY"],
     "envPrefixes": ["OPENAI_"],
-    "hosts": ["api.openai.com"]
+    "hosts": ["api.openai.com"],
+    "github": { "devTool": true }
   },
   {
     "id": "anthropic",
@@ -190,7 +221,8 @@
     "packages": { "npm": ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], "pypi": ["anthropic"] },
     "envNames": ["ANTHROPIC_API_KEY"],
     "envPrefixes": ["ANTHROPIC_"],
-    "hosts": ["api.anthropic.com"]
+    "hosts": ["api.anthropic.com"],
+    "github": { "devTool": true }
   },
   {
     "id": "e2b",
@@ -247,7 +279,12 @@
     "kind": "database",
     "packages": { "npm": ["firebase", "firebase-admin"], "pypi": ["firebase-admin"] },
     "envPrefixes": ["FIREBASE_", "NEXT_PUBLIC_FIREBASE_"],
-    "configFiles": ["firebase.json", ".firebaserc"]
+    "configFiles": ["firebase.json", ".firebaserc"],
+    "github": {
+      "apps": ["firebase-app-hosting"],
+      "domains": ["web.app", "firebaseapp.com", "hosted.app"],
+      "actions": ["FirebaseExtended/action-hosting-deploy"]
+    }
   },
   {
     "id": "sentry",
@@ -256,7 +293,8 @@
     "packages": { "pypi": ["sentry-sdk"] },
     "packagePrefixes": ["@sentry/"],
     "envPrefixes": ["SENTRY_", "NEXT_PUBLIC_SENTRY_"],
-    "configFiles": ["sentry.properties", ".sentryclirc"]
+    "configFiles": ["sentry.properties", ".sentryclirc"],
+    "github": { "actions": ["getsentry/action-release"] }
   },
   {
     "id": "posthog",
@@ -270,7 +308,8 @@
     "name": "Algolia",
     "kind": "other",
     "packages": { "npm": ["algoliasearch"], "pypi": ["algoliasearch"] },
-    "envPrefixes": ["ALGOLIA_", "NEXT_PUBLIC_ALGOLIA_"]
+    "envPrefixes": ["ALGOLIA_", "NEXT_PUBLIC_ALGOLIA_"],
+    "github": { "actions": ["algolia/algoliasearch-crawler-github-actions"] }
   },
   {
     "id": "cloudinary",

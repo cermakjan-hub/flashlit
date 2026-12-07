@@ -4,9 +4,12 @@
 // question about each provider found that connects through its CLI, and the one question before
 // anything leaves. It keeps them in the panel's file and sends nothing.
 
+import { join } from 'node:path';
+
 import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
+import { untilReadAhead } from './read.mjs';
 import { hasRecipe, recipe, recipeIds, words } from './recipe.mjs';
 import { CATALOG } from './scan.mjs';
 import { sharedToo } from './yes.mjs';
@@ -140,6 +143,35 @@ export const chosen = (scanned) =>
   /** @type {string[]} */ (scanned?.connectable ?? []).filter((/** @type {string} */ id) => scanned.connect?.[id]);
 
 /**
+ * Providers in the order the setup asks about them (ADR 0101, "Connection order"): first each whose
+ * reading shows other services, by its recipe's `connectOrder.rank`, so what it shows is asked about
+ * after it; then the rest. Ties keep the scan's order.
+ * @param {string[]} ids
+ */
+export const inConnectOrder = (ids) => {
+  const rank = (/** @type {string} */ id) => Number(recipe(id).connectOrder?.rank ?? Number.MAX_SAFE_INTEGER);
+  return [...ids].sort((a, b) => rank(a) - rank(b));
+};
+
+/**
+ * How long the answer after connecting a provider whose reading shows others waits for the first part
+ * of that reading, which reads the repo here: GitHub's took 2.4 seconds on the owner's account (GH-09).
+ */
+const SHOWN_WITHIN_MS = 20_000;
+
+/**
+ * Once the person connects a provider whose reading shows other services (`connectOrder`), waits for
+ * the first part of its reading, started ahead, so the next question asks about what it shows of this
+ * repo too (`offerSeen`): at most `ms`. Answers a line saying so when it isn't in by then, or nothing.
+ * @param {string} data @param {string} id
+ */
+export async function untilShown(data, id, ms = SHOWN_WITHIN_MS) {
+  const found = recipe(id);
+  if (!found.connectOrder || (await untilReadAhead(data, id, ms))) return '';
+  return `${String(found.name)} is still reading this repo, so this question doesn't wait for what it shows.`;
+}
+
+/**
  * That none of the providers with a recipe is in the repo, worded for one, two or more of them.
  * @param {string[]} names
  */
@@ -199,14 +231,20 @@ export function scanAnswer({ data, root, key, connected, said = [] }) {
     scanned: { ...file.scanned, [key]: { connectable, said: told, connect: {}, rows, at: new Date().toISOString() } },
   }));
   const names = rows.map((row) => row.name);
-  const each = connectable.map((id) => {
+  const each = inConnectOrder(connectable).map((id) => {
     const { name } = recipe(id);
     return `${name}${told.includes(id) ? ', as you said,' : ''} can connect through your ${name} CLI, if you want.`;
   });
   const none = noneHere(recipeIds().map((id) => String(recipe(id).name)));
-  const say = ['I scanned this repo on this computer, and sent nothing.', ...(each.length > 0 ? each : [none])].join(
-    '\n',
-  );
+  // A host whose Git integration deploys the repo leaves no trace in it (ADR 0097, G6): said, not asked.
+  const github = connectable.includes('github') ? "; GitHub's reading may show it too" : '';
+  const noHost = rows.some((row) => row.kind === 'hosting')
+    ? []
+    : [`No host is in this repo. If this app runs on one, such as Vercel, say so${github}.`];
+  const say = [
+    'I scanned this repo on this computer, and sent nothing.',
+    ...(each.length > 0 ? [...each, ...noHost] : [none]),
+  ].join('\n');
   // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
   if (!connected) return { say, next: 'connect', services: rows };
   step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
@@ -216,24 +254,146 @@ export function scanAnswer({ data, root, key, connected, said = [] }) {
   return { say, services: rows, ...nextQuestion(data, key) };
 }
 
+/** How GitHub showed a provider, said of it by name. */
+const SHOWN = {
+  deploys: (/** @type {string} */ name) => `GitHub shows ${name} deploying this repo`,
+  checks: (/** @type {string} */ name) => `GitHub shows ${name}'s app checking this repo's commits`,
+  homepage: (/** @type {string} */ name) => `This repo's homepage on GitHub is on ${name}`,
+  secret: (/** @type {string} */ name) => `This repo has an Actions secret named for ${name} on GitHub`,
+};
+
+/** @param {unknown} value @returns {any[]} */
+const listOf = (value) => (Array.isArray(value) ? value : []);
+
+/**
+ * The providers GitHub's reading kept here shows of the repo at `remote`, such as
+ * `github.com/acme/shop`, each with how it showed it first, by the catalog's `github` blocks and env
+ * names (ADR 0101): the app that made its deployments or posted a status on its latest commit, an
+ * address its newest deployment or a status is at, an app that checked that commit, its homepage, or an
+ * Actions secret's name. A tool the team works with counts by none of them. Flashlit's server finds the
+ * same when it files the scan.
+ * @param {string} data @param {string | null} remote @returns {Map<string, keyof typeof SHOWN>}
+ */
+export function githubShows(data, remote) {
+  const full = String(remote)
+    .toLowerCase()
+    .replace(/^github\.com\//, '');
+  const kept = local.readJson(join(data, local.readingFiles('github').kept));
+  const answers = listOf(kept?.answers);
+  /** This repo's answers whose path ends so. @param {RegExp} end */
+  const bodies = (end) =>
+    answers.flatMap((answer) => {
+      const path = String(answer.args?.[1]).toLowerCase().split('?')[0] ?? '';
+      return answer.status === 200 && path.startsWith(`/repos/${full}/`) && end.test(path) ? [answer.body ?? {}] : [];
+    });
+  /** @type {any[]} */
+  const counted = CATALOG.filter((/** @type {any} */ rule) => rule.id !== 'github' && !rule.github?.devTool);
+  const app = (/** @type {unknown} */ login) => {
+    const slug = String(login ?? '')
+      .toLowerCase()
+      .replace(/\[bot\]$/, '');
+    return counted.find((rule) =>
+      listOf(rule.github?.apps).some((each) =>
+        each.endsWith('*') ? slug.startsWith(each.slice(0, -1)) : slug === each,
+      ),
+    );
+  };
+  const bot = (/** @type {unknown} */ login) => (String(login).endsWith('[bot]') ? app(login) : undefined);
+  const at = (/** @type {unknown} */ text) => {
+    const host = typeof text === 'string' && URL.canParse(text) ? new URL(text).hostname.toLowerCase() : '';
+    return counted.find(
+      (rule) => host && listOf(rule.github?.domains).some((domain) => host === domain || host.endsWith(`.${domain}`)),
+    );
+  };
+  const named = (/** @type {unknown} */ name) =>
+    counted.find(
+      (rule) =>
+        listOf(rule.envNames).includes(name) || listOf(rule.envPrefixes).some((each) => String(name).startsWith(each)),
+    );
+  /** @type {Map<string, keyof typeof SHOWN>} */
+  const shows = new Map();
+  const add = (/** @type {any} */ rule, /** @type {keyof typeof SHOWN} */ how) => {
+    if (rule && !shows.has(rule.id)) shows.set(rule.id, how);
+  };
+  for (const body of bodies(/\/deployments$/))
+    for (const each of listOf(body.deployments))
+      add(bot(each.creator?.login) ?? app(each.performed_via_github_app?.slug), 'deploys');
+  for (const body of bodies(/\/status$/))
+    for (const each of listOf(body.statuses)) add(bot(each.creator?.login) ?? at(each.target_url), 'deploys');
+  for (const body of bodies(/\/deployments\/\d+\/statuses$/))
+    for (const each of listOf(body.statuses).slice(0, 1)) add(at(each.environment_url) ?? at(each.log_url), 'deploys');
+  for (const body of bodies(/\/check-suites$/))
+    for (const each of listOf(body.check_suites)) add(app(each.app?.slug), 'checks');
+  const own = answers
+    .flatMap((answer) => listOf(answer.body?.repositories))
+    .find((item) => `${item.owner?.login}/${item.name}`.toLowerCase() === full);
+  if (own?.fork === false) add(at(own.homepage), 'homepage');
+  for (const body of bodies(/\/actions\/secrets$/))
+    for (const each of listOf(body.secrets)) add(named(each.name), 'secret');
+  return shows;
+}
+
+/**
+ * Asks about each provider GitHub's reading kept here shows of the repo, that has a recipe and isn't
+ * asked about yet, as if the person had said the app runs on it: Vercel's Git integration, say, deploys
+ * a repo that holds no trace of it. It waits for nothing: connecting GitHub, asked about first, waits
+ * for the part of its reading this needs (`untilShown`). Answers the lines saying so, or nothing.
+ * @param {string} data @param {string} key @param {string | null} remote
+ */
+export function offerSeen(data, key, remote) {
+  const scanned = local.panelFile(data).scanned[key];
+  const added = [...githubShows(data, remote)].filter(([id]) => hasRecipe(id) && !scanned?.connectable?.includes(id));
+  if (!scanned || added.length === 0) return '';
+  const rows = added.map(([id]) => ({
+    name: plain(recipe(id).name),
+    kind: String(CATALOG.find((/** @type {any} */ rule) => rule.id === id)?.kind ?? 'service'),
+    file: 'seen on GitHub',
+    line: null,
+    joins: 'cli',
+    provider: id,
+  }));
+  const ids = added.map(([id]) => id);
+  local.updatePanelFile(data, (file) => ({
+    ...file,
+    scanned: {
+      ...file.scanned,
+      [key]: { ...scanned, connectable: [...scanned.connectable, ...ids], rows: [...rows, ...scanned.rows] },
+    },
+  }));
+  return added
+    .map(([id, how]) => `${SHOWN[how](String(recipe(id).name))}, so it can connect too, if you want.`)
+    .join('\n');
+}
+
 /**
  * What the setup asks next: about each provider found that the person hasn't answered about yet, on
- * its own, or, once they all are, the one question before anything leaves.
+ * its own and in the order to connect them, or, once they all are, the one question before anything
+ * leaves. One whose reading shows other services, as GitHub's does, is asked about alone and first, so
+ * the next question can ask about what it showed too.
  * @param {string} data @param {string} key
  */
 export function nextQuestion(data, key) {
   const scanned = local.panelFile(data).scanned[key];
-  const open = /** @type {string[]} */ (scanned?.connectable ?? []).filter(
-    (/** @type {string} */ id) => scanned.connect?.[id] === undefined,
+  const open = inConnectOrder(
+    /** @type {string[]} */ (scanned?.connectable ?? []).filter(
+      (/** @type {string} */ id) => scanned.connect?.[id] === undefined,
+    ),
   );
   if (open.length === 0) return sendQuestion(data, key);
-  const names = open.map((id) => recipe(id).name);
-  step(data, 'providers', 'now', `Connect ${list(names)}? Answer in the chat`);
+  const asked = recipe(String(open[0])).connectOrder ? open.slice(0, 1) : open;
+  const names = asked.map((id) => recipe(id).name);
+  const then = open.slice(asked.length).map((id) => recipe(id).name);
+  step(
+    data,
+    'providers',
+    'now',
+    `Connect ${list(names)}${then.length > 0 ? ` first, then ${list(then)}` : ''}? Answer in the chat`,
+  );
   return {
     next: 'connect_cli',
     preview: foundList(Array.isArray(scanned?.rows) ? scanned.rows : []),
     // Each service that connects through a CLI, asked about on its own (round 5).
-    connectable: open.map((id) => connectAsk(recipe(id))),
+    connectable: asked.map((id) => connectAsk(recipe(id))),
   };
 }
 

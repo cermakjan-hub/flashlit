@@ -17,7 +17,12 @@ const VIEW_EVERY_MS = 10 * 60_000;
 // taken in one session shows in the others within seconds (round 4: a panel stayed mid-setup).
 const WATCH_EVERY_MS = 3_000;
 const STATE_FILES = ['reader-state.json', 'panel-summary.json'];
-const FIELDS_KEY = 'fields-v3';
+const FIELDS_KEY = 'fields-v4';
+/**
+ * The choice kept before a service card showed what a provider read (ADR 0100). A toggle kept every
+ * type's list, so its service lists give way to the new defaults and its other lists stay.
+ */
+const OLD_FIELDS_KEY = 'fields-v3';
 /** Kept once the person dismisses the auto-update task, so Home stops offering it. */
 const AUTO_UPDATE_DECLINED = 'auto-update-declined';
 /** The newer version whose task the person dismissed; a version after it is a task again. */
@@ -286,12 +291,12 @@ const BUSY: Record<Action | Errand, string> = {
 // provider has them.
 const ROW_DEFAULTS: Record<CardType, string[]> = {
   vercel: ['status', 'plan'],
-  service: ['price'],
+  service: ['status', 'price'],
   domain: ['price', 'renews'],
 };
 const DETAIL_DEFAULTS: Record<CardType, string[]> = {
   vercel: ['status', 'cost', 'deployments', 'keys'],
-  service: ['price', 'keys', 'env'],
+  service: ['status', 'price', 'cost', 'keys', 'env'],
   // A domain is no service with a detail of its own.
   domain: [],
 };
@@ -819,7 +824,13 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     // The person's choice of fields stays on this computer across sessions; one kept before the rows
     // had fields gets theirs.
-    const kept = await $.store.get(FIELDS_KEY);
+    let kept = await $.store.get(FIELDS_KEY);
+    const old = isObject(kept) ? undefined : await $.store.get(OLD_FIELDS_KEY);
+    if (isObject(old)) {
+      const unserviced = (lists: unknown) =>
+        isObject(lists) ? Object.fromEntries(Object.entries(lists).filter(([type]) => type !== 'service')) : lists;
+      kept = Object.fromEntries(Object.entries(old).map(([where, lists]) => [where, unserviced(lists)]));
+    }
     if (isObject(kept) && isObject(kept.project) && isObject(kept.detail)) {
       chosen = { row: ROW_DEFAULTS, ...kept } as unknown as Chosen;
     }
