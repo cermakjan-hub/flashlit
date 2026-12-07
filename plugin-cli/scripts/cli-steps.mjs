@@ -1,8 +1,9 @@
 // @ts-check
 // A provider's CLI's steps, by its recipe's ID, in the setup once the person chose to connect it (ADR
 // 0088), and on their own as `install` and `login`: whether it is installed and signed in, its own
-// sign-in in the browser, waited for in the same run in the setup (round 6), or the command that signs
-// it in for a CLI that asks its questions in a terminal, and the account to read. It asks the CLI only
+// sign-in in the browser, waited for in the same run in the setup (round 6), or, for one that gives a
+// code to enter, its address and code at once (round 11), or the command that signs it in for a CLI
+// that asks its questions in a terminal, and the account to read. It asks the CLI only
 // who it is signed in as and which accounts it sees, and sends nothing. Reading the account is
 // `read.mjs`.
 
@@ -12,10 +13,10 @@ import { join } from 'node:path';
 
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
-import { accounts, alive, Failure, findCli } from './read.mjs';
+import { accounts, alive, Failure, findCli, follow } from './read.mjs';
 import { installOf, recipe, runOptions, words } from './recipe.mjs';
 import { step } from './setup.mjs';
-import { covered } from './yes.mjs';
+import { covered, stepsCovered } from './yes.mjs';
 
 /** The accounts the CLI sees, as the person chooses among them. @param {{ id: string, name: string }[]} seen */
 export const plainAccounts = (seen) => seen.map((each) => ({ id: each.id, name: plain(each.name) }));
@@ -86,32 +87,72 @@ export async function installStep(data, id) {
 }
 
 /**
+ * The sign-in's command: the recipe's, with what adds a later yes's scope (`scope.atSignIn`) once the
+ * person's yes covers it, as gh's `--scopes user`. A new login holds the default scopes only, so this
+ * is one approval where a sign-in and the scope's own would be two (round 11).
+ * @param {string} data @param {any} found
+ */
+export function signInArgs(data, found) {
+  const agreed = covered(data, String(found.id));
+  const adds = Object.entries(found.more ?? {}).flatMap(([needs, each]) =>
+    Number(needs) <= agreed && Array.isArray(each.scope?.atSignIn) ? each.scope.atSignIn.map(String) : [],
+  );
+  return [...found.signIn.args, ...adds];
+}
+
+/**
+ * What to do for a sign-in that gives a code to enter at an address and opens nothing itself
+ * (`signIn.device`), as gh's when it has no terminal: the address and code, said at once (round 11).
+ * @param {{ url: string | null, code: string | null }} started
+ */
+const enterCode = (started) =>
+  `open ${String(started.url)}${started.code ? ` and enter the code ${started.code}` : ''}`;
+
+/**
+ * What to say once that sign-in started: its address and code, or that they come next, when the CLI
+ * printed none in time (`signedIn`). @param {string} name @param {{ url: string | null, code: string | null }} started
+ */
+const toEnter = (name, started) =>
+  started.url
+    ? `To sign your ${name} CLI in, ${enterCode(started)}.`
+    : `Your ${name} CLI's sign-in started; its address and code come next.`;
+
+/** Where the CLI's sign-in, or its scope's command, prints. @param {import('./read.mjs').Cli} cli */
+const signInLog = (cli) => join(cli.folder, `${local.readingFiles(cli.recipe.id).login}.log`);
+
+/**
  * Opens the CLI's own sign-in, which opens the browser, and says so in the panel, with the page for
  * when the browser didn't open; or, for a CLI that signs in in a terminal, the command to run there.
  * @param {string} data @param {import('./read.mjs').Cli} cli
  */
 async function startSignIn(data, cli) {
   const { name } = cli.recipe;
-  const started = await signIn(cli);
+  const started = await signIn(cli, signInArgs(data, cli.recipe));
   if (started.terminal) {
     step(data, 'providers', 'now', `Sign the ${String(name)} CLI in: run ${started.terminal} in a terminal`);
-    return { ...started, checking: '' };
+    return { ...started, checking: '', device: false };
   }
   const code = started.code ? `, checking the code is ${started.code}` : '';
-  step(data, 'providers', 'now', `Approve the ${String(name)} CLI's sign-in in your browser${code}`, {
-    url: started.url,
-  });
-  return { ...started, checking: code };
+  const device = cli.recipe.signIn.device === true;
+  const at = started.url ? ` at ${started.url}${started.code ? ` with the code ${started.code}` : ''}` : '';
+  const text = device
+    ? `Sign the ${String(name)} CLI in${at}`
+    : `Approve the ${String(name)} CLI's sign-in in your browser${code}`;
+  step(data, 'providers', 'now', text, { url: started.url });
+  return { ...started, checking: code, device };
 }
 
 /**
- * The answer while a sign-in runs, saying `say`, or, for one the person runs in a terminal, its command.
- * @param {any} found @param {Awaited<ReturnType<typeof startSignIn>>} started @param {string} say
+ * The answer while a sign-in runs, saying `say`, or, for one the person runs in a terminal, its command,
+ * after `say`. `login <id> wait` waits for that one too (`signedIn`), so nobody has to say it's done.
+ * @param {any} found @param {{ url: string | null, code: string | null, terminal?: string }} started
+ * @param {string} say
  */
 function waitFor(found, started, say) {
+  const name = String(found.name);
   if (started.terminal)
     return {
-      say: `Your ${String(found.name)} CLI signs in in a terminal on this computer: run \`${started.terminal}\` there and follow its steps, then tell me once it's done. Away from this computer, skip it for now: "Connect my ${String(found.name)} to Flashlit" connects it later.`,
+      say: `${say}Your ${name} CLI signs in in a terminal on this computer: run \`${started.terminal}\` there and follow its steps. I go on once it's signed in. Away from this computer, skip it for now: "Connect my ${name} to Flashlit" connects it later.`,
       next: 'login_terminal',
       provider: String(found.id),
       command: started.terminal,
@@ -120,35 +161,85 @@ function waitFor(found, started, say) {
 }
 
 /**
+ * Whether the CLI's login holds the scope already, as one a yes added before: the recipe's read that
+ * the scope's `held.read` names, kept as far as the yes that needs it, gives `held.at` only then, as
+ * GitHub's `/user` gives `plan` only to a login with `user`. One read, and nothing opens. Undefined
+ * when it fails: no approval starts, and the reading answers the failure by its class.
+ * @param {import('./read.mjs').Cli} cli @param {any} scope @param {number} needs the yes that needs it
+ */
+export async function holdsScope(cli, scope, needs) {
+  const step = stepsCovered(cli.recipe, needs).find((each) => each.name === scope.held?.read);
+  if (!step) return false;
+  const [answer] = await follow(cli, step, {}).catch(() => []);
+  if (answer?.status !== 200) return undefined;
+  return local.isObject(answer.body) && answer.body[String(scope.held.at)] !== undefined;
+}
+
+/**
  * On the person's yes to a later question whose reads need a scope the CLI's login lacks (`scope` in
  * the recipe's `more`), as GitHub's `user`: starts the CLI's own command that adds it, and says the
- * address and code it printed, where the person approves it. Nothing waits for it: the next reading
- * reads what the scope opens. Null for a recipe that adds none, or a CLI that isn't here.
- * @param {string} data @param {string} id
+ * address and code it printed, where the person approves it. Null for a recipe that adds none, a CLI
+ * that isn't here, or a login that holds the scope already, or can't be asked, whose reading can go
+ * on at once (round 10). With `wait`, the reading waits for that approval first (`scopeWait`).
+ * @param {string} data @param {string} id @param {string | undefined} answer the person's (`--more`)
+ * @param {boolean} wait
  */
-export async function scopeStep(data, id) {
+export async function scopeStep(data, id, answer, wait) {
   const found = recipe(id);
   // Only once the yes goes as far as the reads that need it: a yes to those before it adds none.
   const [needs, more] = Object.entries(found.more).find(([, each]) => each.scope) ?? [];
-  const scope = more && Number(needs) <= covered(data, id) ? more.scope : undefined;
+  const asked = answer === 'yes' || wait;
+  const scope = asked && more && Number(needs) <= covered(data, id) ? more.scope : undefined;
   const cli = scope ? await findCli(found, data) : null;
   if (!scope || !cli || 'problem' in cli) return null;
+  if (wait) return scopeWait(cli, more, Number(needs));
+  if ((await holdsScope(cli, scope, Number(needs))) !== false) return null;
   const started = await signIn(cli, scope.args);
   const name = String(found.name);
   const where = started.url ? ` at ${started.url}` : ` at ${name} in your browser`;
   const code = started.code ? `, with the code ${started.code}` : '';
+  const approve =
+    found.signIn.device === true && started.url
+      ? `To approve the ${String(scope.name)} scope for your ${name} CLI, ${enterCode(started)}.`
+      : `Approve the ${String(scope.name)} scope for your ${name} CLI${where}${code}.`;
   return {
-    say: `Approve the ${String(scope.name)} scope for your ${name} CLI${where}${code}. Once it's approved, the next reading adds what it opens.`,
+    say: `${approve} Once it's approved, the next reading adds what it opens.`,
     next: 'scope_wait',
     provider: id,
+    scopeWait: id,
     url: started.url,
     code: started.code,
   };
 }
 
 /**
+ * Waits for the approval of the scope `scopeStep` started: asks whether the login holds it every 3
+ * seconds while the command that adds it runs, as gh's does for its code's 15 minutes. Null once it
+ * holds it, or the ask fails, for the reading to go on; else what to say (round 11).
+ * @param {import('./read.mjs').Cli} cli @param {any} more the recipe's later yes that needs the scope
+ * @param {number} needs @param {number} [every] milliseconds between two asks
+ */
+export async function scopeWait(cli, more, needs, every = 3000) {
+  const started = join(cli.folder, `${local.readingFiles(cli.recipe.id).login}.json`);
+  for (let left = 300; left > 0; left -= 1) {
+    // Asked first, so a command that ended on its approval counts as approved.
+    const running = alive(local.readJson(started)?.pid);
+    if ((await holdsScope(cli, more.scope, needs)) !== false) return null;
+    if (!running) break;
+    await new Promise((done) => setTimeout(done, every));
+  }
+  return {
+    say: `The ${String(more.scope.name)} scope wasn't approved, so nothing more was read. To approve it later, say “${String(more.says)}”.`,
+    next: 'done',
+    provider: String(cli.recipe.id),
+  };
+}
+
+/**
  * The provider's CLI's sign-in on its own, as "sign in to Vercel" or the panel asks: opened unless the
- * CLI is signed in already, or with `wait`, waited for up to 90 seconds.
+ * CLI is signed in already, or with `wait`, waited for, up to 90 seconds, or 300 for one the person runs
+ * in a terminal (round 10) or gives a code to enter, whose address and code it says again, or first,
+ * once printed late (round 11).
  * @param {string} data @param {string} id @param {boolean} wait
  */
 export async function loginStep(data, id, wait) {
@@ -164,8 +255,12 @@ export async function loginStep(data, id, wait) {
   if (wait) {
     const seen = await signedIn(cli);
     if (seen) return signedInAs(seen);
-    return seen === null
-      ? { say: 'The sign-in ended without signing in. It can be started again.', next: 'login', provider: id }
+    if (found.signIn.terminal) return waitFor(found, await signIn(cli), 'Not signed in yet. ');
+    if (seen === null)
+      return { say: 'The sign-in ended without signing in. It can be started again.', next: 'login', provider: id };
+    const again = found.signIn.device === true ? approvalIn(signInLog(cli), found.signIn.host) : null;
+    return again?.url
+      ? waitFor(found, again, `Not signed in yet: to sign your ${String(found.name)} CLI in, ${enterCode(again)}.`)
       : { say: 'Not signed in yet.', next: 'login_wait', provider: id };
   }
   // A CLI signed in already isn't signed in again: a new login can drop what the old one was given
@@ -177,6 +272,7 @@ export async function loginStep(data, id, wait) {
   if (already) return signedInAs(already);
   const started = await startSignIn(data, cli);
   const name = String(found.name);
+  if (started.device) return waitFor(found, started, toEnter(name, started));
   return waitFor(
     found,
     started,
@@ -188,7 +284,9 @@ export async function loginStep(data, id, wait) {
 
 /**
  * The provider's CLI's own sign-in, which opens the browser as the question about connecting it said,
- * waited for in the same run, then the CLI's next step: one run where there were four (round 6).
+ * waited for in the same run, then the CLI's next step: one run where there were four (round 6). One
+ * that gives a code to enter opens nothing, so its address and code are said at once, and `login <id>
+ * wait` waits: waited for here, they would reach the chat only after it (round 11).
  * @param {Parameters<typeof cliStep>[0]} at
  */
 export async function signInHere(at) {
@@ -197,6 +295,7 @@ export async function signInHere(at) {
   if ('problem' in cli) return toInstall(found, cli.problem);
   const started = await startSignIn(at.data, cli);
   if (started.terminal) return waitFor(found, started, '');
+  if (started.device) return waitFor(found, started, toEnter(String(found.name), started));
   // `signedIn` waits up to 90 seconds a time.
   for (let tries = 0; tries < 3; tries += 1) {
     const seen = await signedIn(cli);
@@ -223,9 +322,9 @@ export async function signInHere(at) {
 export async function signIn(cli, args = cli.recipe.signIn.args) {
   const { signIn: how } = cli.recipe;
   if (how.terminal) return { url: null, code: null, terminal: [cli.recipe.cli, ...args].join(' ') };
-  const { login } = local.readingFiles(cli.recipe.id);
-  const log = join(cli.folder, `${login}.log`);
-  const started = local.readJson(join(cli.folder, `${login}.json`));
+  const json = join(cli.folder, `${local.readingFiles(cli.recipe.id).login}.json`);
+  const log = signInLog(cli);
+  const started = local.readJson(json);
   if (!alive(started?.pid)) {
     const out = openSync(log, 'w', 0o600);
     const { clear, set } = runOptions(cli.recipe, cli.folder);
@@ -246,33 +345,49 @@ export async function signIn(cli, args = cli.recipe.signIn.args) {
     });
     closeSync(out);
     child.unref();
-    local.writeJson(join(cli.folder, `${login}.json`), { pid: child.pid, startedAt: new Date().toISOString() });
+    local.writeJson(json, { pid: child.pid, startedAt: new Date().toISOString() });
   }
   for (let waited = 0; waited < 20_000; waited += 250) {
     const found = approvalIn(log, cli.recipe.signIn.host);
     if (found.url) return found;
     await new Promise((done) => setTimeout(done, 250));
   }
-  return approvalIn(log, cli.recipe.signIn.host);
+  const late = approvalIn(log, cli.recipe.signIn.host);
+  if (!late.url && how.device === true) local.writeJson(json, { ...local.readJson(json), untold: true });
+  return late;
 }
 
 /**
- * Waits up to 90 seconds for the sign-in: the accounts it sees once it's done, null if it ended without.
- * @param {import('./read.mjs').Cli} cli
+ * Waits for the sign-in, asking the CLI who it is signed in as every 3 seconds: the accounts it sees
+ * once it's done, null if the sign-in this plugin started ended without, undefined if it isn't done in
+ * time. That is 30 asks, 90 seconds, for a sign-in this plugin started, and 100, 300 seconds, for one
+ * the person runs in a terminal (`signIn.terminal`, as `supabase login`), whose process it doesn't
+ * know, wherever they run it: a terminal tab beside the chat, VS Code's terminal, or their own (round 10);
+ * and for one whose code they enter at an address (`signIn.device`), as gh's lasts 15 minutes (round 11).
+ * It waits only while the CLI says it is signed out, and throws any other failure at once.
+ * @param {import('./read.mjs').Cli} cli @param {number} [every] milliseconds between two asks
  */
-export async function signedIn(cli) {
-  const { login } = local.readingFiles(cli.recipe.id);
-  for (let waited = 0; waited <= 90_000; waited += 3000) {
+export async function signedIn(cli, every = 3000) {
+  const json = join(cli.folder, `${local.readingFiles(cli.recipe.id).login}.json`);
+  const terminal = cli.recipe.signIn.terminal === true;
+  const long = terminal || cli.recipe.signIn.device === true;
+  for (let left = long ? 100 : 30; left >= 0; left -= 1) {
     try {
       const seen = await accounts(cli);
-      local.rmQuietly(join(cli.folder, `${login}.json`));
-      local.rmQuietly(join(cli.folder, `${login}.log`));
+      local.rmQuietly(json);
+      local.rmQuietly(signInLog(cli));
       return seen;
     } catch (error) {
-      if (!(error instanceof Failure)) throw error;
+      if (!(error instanceof Failure && error.status === 401)) throw error;
     }
-    if (!alive(local.readJson(join(cli.folder, `${login}.json`))?.pid)) return null;
-    await new Promise((done) => setTimeout(done, 3000));
+    const started = local.readJson(json);
+    // A code `signIn` found no time to say (`untold`) ends the wait once printed, so it is said then.
+    if (started?.untold && approvalIn(signInLog(cli), cli.recipe.signIn.host).url) {
+      local.writeJson(json, { ...started, untold: false });
+      return undefined;
+    }
+    if (!terminal && !alive(started?.pid)) return null;
+    await new Promise((done) => setTimeout(done, every));
   }
   return undefined;
 }

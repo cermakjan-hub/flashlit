@@ -16,7 +16,7 @@ const FRESH_MS = 15 * 60_000;
 
 /**
  * @param {string} data the plugin's data folder @param {local.Config | null} config
- * @param {string} self `fl.mjs`'s path, which runs the reading @param {(value: unknown) => void} print
+ * @param {string} self `fl.mjs`'s path, which runs the reading @param {(value: object) => void} print
  */
 export function sessionHook(data, config, self, print) {
   if (!config?.organizations[0]) return;

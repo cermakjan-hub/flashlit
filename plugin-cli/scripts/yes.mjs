@@ -5,9 +5,9 @@
 // more question, in the panel or the chat, and until its answer the readings go without them (ADR 0094).
 // The recipe's `more` words each later yes once, for every place: `what` it shares, what Flashlit `can`
 // do with it, and what the person `says` to be asked again. A later yes whose reads need a scope the
-// CLI's login lacks (`scope`), such as GitHub's `user`, is asked on its own after the first send, and
-// its yes starts the CLI's own command that adds it (`cli-steps.mjs`). This file keeps the answer, and
-// reads and sends nothing.
+// CLI's login lacks (`scope`), such as GitHub's `user`, is asked on its own right after the setup's
+// first send, and its yes starts the CLI's own command that adds it, unless the login holds it already
+// (`cli-steps.mjs`). This file keeps the answer, and reads and sends nothing.
 
 import * as local from './local.mjs';
 
@@ -68,8 +68,20 @@ export function moreToAsk(data, recipe, again = false) {
     to,
     says: String(asked.at(-1)?.says),
     question: `Flashlit can ${can}.${scopes} For that, share with it from now on ${what}?`,
+    scoped: scopes !== '',
   };
 }
+
+/**
+ * The question about a later yes whose reads need a scope, as GitHub's billing, until the person
+ * answers it: the setup asks it once, on its own, right after its first send (round 10). Null when
+ * there is none to ask.
+ * @param {string} data @param {any} recipe
+ */
+export const scopeToAsk = (data, recipe) => {
+  const more = moreToAsk(data, recipe);
+  return more?.scoped ? more : null;
+};
 
 /**
  * The person's answer, kept: `yes` reads as far as the question asked goes from now on, and is null,

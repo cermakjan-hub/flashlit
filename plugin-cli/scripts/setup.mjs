@@ -130,7 +130,10 @@ const connectAsk = (found) => {
   const signIn = found.signIn?.terminal
     ? // Round 9: the person was away, on Remote Control, and could type nothing into a terminal.
       'If the CLI is signed out, it signs in in a terminal on this computer, so only while you are at it.'
-    : `If the CLI is signed out, ${name}'s sign-in opens in your browser first.`;
+    : found.signIn?.device
+      ? // Round 11: gh started without a terminal opens no browser; it gives a code to enter.
+        `If the CLI is signed out, you sign it in at ${String(found.signIn.host)} first, with a code I give you here.`
+      : `If the CLI is signed out, ${name}'s sign-in opens in your browser first.`;
   return {
     id: String(found.id),
     name: String(name),
@@ -322,8 +325,10 @@ export function githubShows(data, remote) {
     for (const each of listOf(body.statuses)) add(bot(each.creator?.login) ?? at(each.target_url), 'deploys');
   for (const body of bodies(/\/deployments\/\d+\/statuses$/))
     for (const each of listOf(body.statuses).slice(0, 1)) add(at(each.environment_url) ?? at(each.log_url), 'deploys');
+  // An app's suite with no check run is GitHub's place for one, made on every push: not a trace.
   for (const body of bodies(/\/check-suites$/))
-    for (const each of listOf(body.check_suites)) add(app(each.app?.slug), 'checks');
+    for (const each of listOf(body.check_suites))
+      if (each.latest_check_runs_count !== 0) add(app(each.app?.slug), 'checks');
   const own = answers
     .flatMap((answer) => listOf(answer.body?.repositories))
     .find((item) => `${item.owner?.login}/${item.name}`.toLowerCase() === full);

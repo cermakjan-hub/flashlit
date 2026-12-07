@@ -14,7 +14,8 @@
   },
   "signIn": {
     "args": ["auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"],
-    "host": "github.com"
+    "host": "github.com",
+    "device": true
   },
   "env": {
     "clear": ["GH_", "GITHUB_", "DEBUG"],
@@ -80,6 +81,8 @@
       "scope": {
         "name": "user",
         "args": ["auth", "refresh", "--hostname", "github.com", "--scopes", "user"],
+        "held": { "read": "user", "at": "plan" },
+        "atSignIn": ["--scopes", "user"],
         "allows": "Your gh login needs GitHub's user scope for it, which gh asks you to approve in your browser; that scope also lets gh change your GitHub profile, which Flashlit never does."
       }
     }
@@ -162,7 +165,7 @@
     },
     {
       "name": "checks",
-      "why": "the apps that checked the default branch's latest commit, by name, such as Vercel's: GitHub's traces, read for the 30 repositories pushed to last within a year that aren't archived or forks, this repo's first",
+      "why": "the apps that checked the default branch's latest commit, by name, such as Vercel's, and how many checks each ran there, as an installed app gets an empty suite on every push: GitHub's traces, read for the 30 repositories pushed to last within a year that aren't archived or forks, this repo's first",
       "yes": 2,
       "each": ["own repositories", "organization repositories"],
       "not": ["archived", "fork"],
@@ -171,7 +174,7 @@
       "here": "github.com/{item.owner.login}/{item.name}",
       "api": "/repos/{item.owner.login}/{item.name}/commits/{item.default_branch}/check-suites",
       "query": { "per_page": "100" },
-      "keep": { "check_suites": [{ "app": { "slug": true } }] }
+      "keep": { "check_suites": [{ "app": { "slug": true }, "latest_check_runs_count": true }] }
     },
     {
       "name": "statuses",

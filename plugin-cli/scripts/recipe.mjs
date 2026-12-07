@@ -66,8 +66,12 @@ export const words = (found) => ({
 export function checkRecipe(found) {
   if (found.api) pinnedGet(found.api.method);
   // Signing a CLI out can revoke the person's login everywhere on the computer, as `gh auth logout`
-  // does, whatever folder the CLI's settings are in. A scope's command adds to the login it has.
-  const scopes = Object.values(found.more ?? {}).map((/** @type {any} */ more) => more.scope?.args ?? []);
+  // does, whatever folder the CLI's settings are in. A scope's command adds to the login it has, and
+  // what adds it to a sign-in goes with the sign-in's own arguments.
+  const scopes = Object.values(found.more ?? {}).flatMap((/** @type {any} */ more) => [
+    more.scope?.args ?? [],
+    more.scope?.atSignIn ?? [],
+  ]);
   for (const args of [
     found.signIn?.args ?? [],
     ...scopes,

@@ -525,7 +525,7 @@ export async function withLater(cli, folder) {
  * @param {Cli} cli @param {any} step @param {Record<string, string>} values
  * @param {{ failed: boolean }} stop set once another step of the reading failed
  */
-async function follow(cli, step, values, stop = { failed: false }) {
+export async function follow(cli, step, values, stop = { failed: false }) {
   const { recipe } = cli;
   const fill = (/** @type {string} */ text) => text.replace(/\{([\w.]+)\}/g, (_, name) => values[name] ?? '');
   /** @type {string | undefined} */
