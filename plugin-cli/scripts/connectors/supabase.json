@@ -16,7 +16,7 @@
   "errors": {
     "signedOut": "access token not provided|AccessTokenRequiredError|invalid access token|access token is invalid or has expired",
     "status": "status (\\d{3}):",
-    "none": "entitlement_required"
+    "none": "entitlement_required|project_not_active"
   },
   "always": ["--output-format", "json", "--agent", "no", "--workdir", "{folder}"],
   "refuse": [
@@ -40,7 +40,14 @@
   "words": { "account": "organization" },
   "resources": "projects",
   "sends": "with their status, region and custom domain, and their API keys: names, types and dates, never their values",
-  "yes": 1,
+  "yes": 2,
+  "more": {
+    "2": {
+      "what": "each project's database size, from a read-only query of Postgres's own size figures, and how many problems Supabase's security advisor finds in it, by check and severity, never the tables or names they are about, read once a day",
+      "can": "show each project's database size and its security problems",
+      "says": "add Supabase's numbers"
+    }
+  },
   "reads": [
     {
       "name": "organizations",
@@ -91,6 +98,32 @@
       "later": true,
       "command": ["domains", "get", "--remote={item.ref}"],
       "keep": { "custom_hostname": true, "status": true }
+    },
+    {
+      "name": "database size",
+      "why": "each project's database size in bytes, as Supabase measures it, from a read-only query of Postgres's own size figures, never a row of data",
+      "each": "projects",
+      "later": true,
+      "daily": true,
+      "yes": 2,
+      "command": [
+        "db",
+        "query",
+        "--read-only",
+        "select sum(pg_database_size(datname))::bigint as database_size from pg_database",
+        "--remote={item.ref}"
+      ],
+      "keep": [{ "database_size": true }]
+    },
+    {
+      "name": "security advisor",
+      "why": "how many problems Supabase's security advisor finds in each project, by check and severity, never the tables or names they are about",
+      "each": "projects",
+      "later": true,
+      "daily": true,
+      "yes": 2,
+      "command": ["issues", "--type=security", "--remote={item.ref}"],
+      "keep": { "issues": [{ "id": true, "severity": true, "affected": [{ "severity": true }] }] }
     }
   ]
 }

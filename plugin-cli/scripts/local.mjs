@@ -8,6 +8,7 @@
 //   reading-later-<id>.json  the kept reading's `later` steps: the background run's process, and when done
 //   reading-ahead-<id>.json  the setup's background reading of the provider while it runs
 //   repo-choices.json        a repo the person said has no project at a provider
+//   daily.json               when each read a recipe runs once a day last ran (`daily.mjs`)
 //   reader.lock              one background reading at a time
 //   cli-login-<id>.*         a provider's CLI's own sign-in while it runs
 // Version 0.10 kept Vercel's reading as `reading.json`, and its parts of the panel's file in shapes of

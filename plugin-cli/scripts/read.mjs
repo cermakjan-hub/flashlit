@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
 import { atLeast, findOnPath, run, statusOf, versionOf } from './cli.mjs';
+import { dailyRuns } from './daily.mjs';
 import { isObject, readingFiles, readJson, rmQuietly, writeJson } from './local.mjs';
 import { checked, installOf, pinnedGet, PLAIN, runOptions } from './recipe.mjs';
 import { stepsCovered } from './yes.mjs';
@@ -25,9 +26,11 @@ const ANY_KEY = /^[A-Za-z0-9 +#._-]{1,60}$/;
  */
 
 /**
- * A CLI ready to read with. `runner` stands in for the real program in the repo's tests.
+ * A CLI ready to read with. `runner` stands in for the real program in the repo's tests; `daily` is
+ * the data folder's `daily.json` (`daily.mjs`).
  * @typedef {{ program: import('./cli.mjs').Program, version: string, folder: string, recipe: any,
- *   runner?: (args: string[]) => Promise<import('./cli.mjs').Result>, retryWaits?: number[] }} Cli
+ *   daily?: string, runner?: (args: string[]) => Promise<import('./cli.mjs').Result>,
+ *   retryWaits?: number[] }} Cli
  */
 
 /**
@@ -47,7 +50,7 @@ export async function findCli(recipe, folder, env = process.env) {
       onPath: true,
     };
   }
-  return { program, version, folder, recipe };
+  return { program, version, folder, recipe, daily: join(folder, 'daily.json') };
 }
 
 /** A read the CLI answered with a failure status: 401 means it is signed out. */
@@ -316,6 +319,7 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
   const readFor = new WeakMap();
   // Once a step fails, the reading fails, so the other steps start no new run.
   const stop = { failed: false };
+  const daily = dailyRuns(cli.daily, now);
   const watched = (/** @type {Promise<Answer[]>} */ promise) =>
     promise.catch((/** @type {unknown} */ error) => {
       stop.failed = true;
@@ -363,7 +367,16 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
     const reading = (async () => {
       const filledIn = needsAccount(step) ? await listed : { kind: undefined, values };
       if (step.for !== undefined && step.for !== filledIn.kind) return [];
-      if (!items) return follow(cli, step, filledIn.values, stop);
+      // A `daily` step that ran for the item within the day doesn't run (`daily.mjs`).
+      const run = async (/** @type {any} */ item, /** @type {Record<string, string>} */ filledValues) => {
+        const named = itemPaths(step).map((path) => String(at(item, path)));
+        const key = [cli.recipe.id, account, step.name, ...named].join(' ');
+        if (step.daily && !daily.due(key)) return [];
+        const got = await follow(cli, step, filledValues, stop);
+        if (step.daily) daily.note(key, got);
+        return got;
+      };
+      if (!items) return run(undefined, filledIn.values);
       // Read first for the repo here, later for the others. GitHub keeps a name's case; a remote has none.
       const here = remote?.toLowerCase();
       const runs = runFor(step, await items, now).filter(
@@ -377,7 +390,7 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
           /** @type {Record<string, string>} */
           const own = {};
           for (const path of itemPaths(step)) own[`item.${String(path)}`] = String(at(item, path));
-          const got = await follow(cli, step, { ...filledIn.values, ...own }, stop);
+          const got = await run(item, { ...filledIn.values, ...own });
           for (const answer of got) readFor.set(answer, item);
           return got;
         }),
@@ -388,6 +401,7 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
   }
   // In the recipe's order, whichever finished first.
   const answers = (await Promise.all(ordered.values())).flat();
+  daily.save();
   return {
     version: 1,
     provider: cli.recipe.id,
