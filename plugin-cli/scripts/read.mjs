@@ -276,16 +276,16 @@ const needsAccount = (step) =>
  * With `part`, only the steps the recipe reads `later`, or only the others; a
  * later step takes the items and accounts from `known`, the answers the first part got. A step with
  * `here` is read later but for the item that is the repo here, `remote`, such as `github.com/acme/app`,
- * which is read first. `yes` is how far the person's yes goes: a step that needs more of one doesn't
- * run (`yes.mjs`).
+ * which is read first. `yes` is how far the person's yes goes, and `skip` a scope's yes it leaves out:
+ * a step that needs more of one, or that one, doesn't run (`yes.mjs`).
  *
  * A step for each item of several steps (`each` a list) takes the items of all of them. One for each
  * item of a step that itself runs for each item finds the item that one ran for under `of`, and with
  * `first`, takes only so many items of each answer, as a repository's newest deployment.
  * @param {Cli} cli @param {string} account @param {Date} now @param {'first' | 'later'} [part]
- * @param {Answer[]} [known] @param {number} [yes] @param {string | null} [remote]
+ * @param {Answer[]} [known] @param {number} [yes] @param {string | null} [remote] @param {number} [skip]
  */
-export async function readAccount(cli, account, now, part, known = [], yes = cli.recipe.yes, remote = null) {
+export async function readAccount(cli, account, now, part, known = [], yes = cli.recipe.yes, remote = null, skip = 0) {
   if (!PLAIN.test(account)) throw new Error('The account to read is not one plain word.');
   const day = (/** @type {number} */ ms) => new Date(ms).toISOString().slice(0, 10);
   // The last 32 days, as Flashlit reads them back: above a month, so the first day of a monthly
@@ -312,7 +312,7 @@ export async function readAccount(cli, account, now, part, known = [], yes = cli
     if (sourcesOf(step).some((source) => !source?.items || recipeReads.indexOf(source) >= index))
       throw new Error(`The recipe's step "${String(step.name)}" lists no items.`);
   });
-  const reads = stepsCovered(cli.recipe, yes).filter(
+  const reads = stepsCovered(cli.recipe, yes, skip).filter(
     (step) => part === undefined || step.here !== undefined || Boolean(step.later) === (part === 'later'),
   );
   /** @type {WeakMap<Answer, any>} The item each answer of a step for each item was read for. */
@@ -499,7 +499,8 @@ export async function addLater(cli, folder) {
   if (marker.readAt !== kept.readAt || marker.done) return;
   const readAt = new Date(String(kept.readAt));
   const remote = typeof kept.remote === 'string' ? kept.remote : null;
-  const later = await readAccount(cli, String(kept.account), readAt, 'later', kept.answers, kept.yes ?? 1, remote);
+  const { account, answers, yes = 1, without = 0 } = kept;
+  const later = await readAccount(cli, String(account), readAt, 'later', answers, yes, remote, without);
   // A newer reading kept meanwhile has later steps of its own, and one dropped, as on the person's
   // no, stays dropped.
   const now = readJson(join(folder, files.kept));

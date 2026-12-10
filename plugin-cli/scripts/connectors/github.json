@@ -67,7 +67,7 @@
   },
   "resources": ["own repositories", "organization repositories"],
   "sends": "with their names, visibility, default branch, homepage, last push and main language, and each GitHub Pages site's custom domain",
-  "yes": 3,
+  "yes": 4,
   "more": {
     "2": {
       "what": "GitHub's traces of the 30 repositories pushed to last within a year that aren't archived or forks: the apps that checked or posted on the latest commit and made the 20 latest deployments, such as Vercel's, the newest deployment's address, and the names of the Actions secrets, never their values",
@@ -87,6 +87,11 @@
         "why": "GitHub gives your plan, Actions minutes and this month's billing only to a gh login that holds it",
         "allows": "Your gh login needs GitHub's user scope for it, which gh asks you to approve in your browser; that scope also lets gh change your GitHub profile, which Flashlit never does."
       }
+    },
+    "4": {
+      "what": "for the same 30 repositories as GitHub's traces, the bytes of code in each language, and each key GitHub's secret scanning found and nobody closed: its kind, such as OpenAI API Key, whether it still works, whether it leaked publicly or past push protection, when it was found and its alert's number, never the key or the file it is in. GitHub scans a personal account's public repositories only; private ones need GitHub Secret Protection",
+      "can": "show a key that leaked in a repository with a task to revoke it, say where GitHub doesn't look, and show the languages a repository is written in",
+      "says": "add GitHub's leaked keys"
     }
   },
   "reads": [
@@ -238,6 +243,45 @@
       "api": "/repos/{item.owner.login}/{item.name}/actions/secrets",
       "query": { "per_page": "100" },
       "keep": { "secrets": [{ "name": true }] }
+    },
+    {
+      "name": "leaked keys",
+      "why": "the keys GitHub's secret scanning found in the repository and nobody closed, asked without the key, each with what the yes to GitHub's leaked keys names, or GitHub's 404 where it doesn't scan",
+      "yes": 4,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "api": "/repos/{item.owner.login}/{item.name}/secret-scanning/alerts",
+      "query": { "state": "open", "hide_secret": "true", "per_page": "100" },
+      "items": "alerts",
+      "keep": {
+        "alerts": [
+          {
+            "number": true,
+            "secret_type_display_name": true,
+            "validity": true,
+            "publicly_leaked": true,
+            "push_protection_bypassed": true,
+            "created_at": true
+          }
+        ]
+      },
+      "secrets": ["alerts[].secret"]
+    },
+    {
+      "name": "languages",
+      "why": "the bytes of code in each language GitHub counts in the repository, once a day",
+      "yes": 4,
+      "each": ["own repositories", "organization repositories"],
+      "not": ["archived", "fork"],
+      "recent": { "by": "pushed_at", "days": 365 },
+      "newest": { "by": "pushed_at", "most": 30 },
+      "here": "github.com/{item.owner.login}/{item.name}",
+      "daily": true,
+      "api": "/repos/{item.owner.login}/{item.name}/languages",
+      "keep": { "*": true }
     },
     {
       "name": "billing",

@@ -16,7 +16,7 @@ import { list, plain, shown } from './quote.mjs';
 import { accounts, alive, Failure, findCli, follow } from './read.mjs';
 import { installOf, recipe, runOptions, words } from './recipe.mjs';
 import { step } from './setup.mjs';
-import { covered, firstYes, stepsCovered, wanted } from './yes.mjs';
+import { stepsCovered, without } from './yes.mjs';
 
 /** The accounts the CLI sees, as the person chooses among them. @param {{ id: string, name: string }[]} seen */
 export const plainAccounts = (seen) => seen.map((each) => ({ id: each.id, name: plain(each.name) }));
@@ -73,7 +73,7 @@ export async function cliStep({ data, config, key, connected, id }) {
   const seen = here.seen ?? [];
   if (kept.length === 0 && seen.length > 1) return whichAccount(found, seen);
   // A scope the person said yes to when they chose to connect it, as gh's `user`, is added now (round 11).
-  const scope = await scopeStep(data, id, wanted(data, found));
+  const scope = await scopeStep(data, id, found.yes);
   if (scope) return scope;
   const account = seen.find((each) => each.id === kept[0]) ?? (kept.length === 0 ? seen[0] : undefined);
   return { ...done, account: account ? shown(account.name) : null, accountId: account?.id ?? null };
@@ -97,9 +97,10 @@ export async function installStep(data, id) {
  * @param {string} data @param {any} found
  */
 export function signInArgs(data, found) {
-  const agreed = Math.max(covered(data, String(found.id)), wanted(data, found));
   const adds = Object.entries(found.more ?? {}).flatMap(([needs, each]) =>
-    Number(needs) <= agreed && Array.isArray(each.scope?.atSignIn) ? each.scope.atSignIn.map(String) : [],
+    Number(needs) !== without(data, found) && Array.isArray(each.scope?.atSignIn)
+      ? each.scope.atSignIn.map(String)
+      : [],
   );
   return [...found.signIn.args, ...adds];
 }
@@ -203,14 +204,15 @@ export async function holdsScope(cli, scope, needs) {
  * recipe's `more`), as GitHub's `user`: in the setup, the yes they gave when they chose to connect the
  * provider (round 11), or a later one (`read --more yes`). Starts the CLI's own command that adds it,
  * and says the address and code it printed, where the person approves it; `login <id> wait` waits for
- * that (`scopeAnswer`). Null for a yes short of it, a CLI that isn't here, or a login that holds the
- * scope already, or can't be asked, whose reading goes on at once (round 10).
+ * that (`scopeAnswer`). Null for a yes short of it or without it, a CLI that isn't here, or a login
+ * that holds the scope already, or can't be asked, whose reading goes on at once (round 10).
  * @param {string} data @param {string} id @param {number} yes how far the person's yes goes
  */
 export async function scopeStep(data, id, yes) {
   const found = recipe(id);
   const [needs, more] = Object.entries(found.more).find(([, each]) => each.scope) ?? [];
-  const cli = more && Number(needs) <= yes ? await findCli(found, data) : null;
+  const cli =
+    more && Number(needs) <= yes && Number(needs) !== without(data, found) ? await findCli(found, data) : null;
   if (!cli || 'problem' in cli || (await holdsScope(cli, more.scope, Number(needs))) !== false) return null;
   const started = await signIn(cli, more.scope.args, { scope: Number(needs) });
   const add = `add the ${String(more.scope.name)} scope to your ${String(found.name)} CLI`;
@@ -271,8 +273,7 @@ async function scopeAnswer(data, cli, needs) {
       provider: id,
     };
   // As a no: it isn't asked again until the person asks for it.
-  const first = firstYes(found);
-  local.updateRun(data, id, { want: first, no: found.yes, ...(covered(data, id) > first ? { yes: first } : {}) });
+  local.updateRun(data, id, { no: found.yes, without: needs });
   return {
     say: `The ${scope} wasn't approved, so what it opens isn't read. To add it later, say “${String(more.says)}”.`,
     next: 'status',

@@ -110,10 +110,10 @@ export function saveConfig(folder, value) {
 
 /**
  * When each provider was last sent and tried, and a problem the next session says once; and how far the
- * person's yes goes, how far they chose to connect it, what they said no to, and what a session told
- * them of (`yes.mjs`).
+ * person's yes goes, the scope's yes it leaves out, how far an earlier version kept that they chose to
+ * connect it, what they said no to, and what a session told them of (`yes.mjs`).
  * @typedef {{ sentAt: string | null, triedAt: string | null, problem: string | null, yes?: number,
- *   want?: number, no?: number, told?: number }} ProviderRun
+ *   without?: number, want?: number, no?: number, told?: number }} ProviderRun
  * @param {string} folder
  * @returns {{ providers: Record<string, ProviderRun> }}
  */

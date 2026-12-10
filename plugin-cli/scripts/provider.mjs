@@ -16,7 +16,7 @@ import { accounts, Failure, findCli, markLater, readAccount, resourceCount, with
 import { installOf, recipe, words } from './recipe.mjs';
 import { askAbout, askedAbout } from './setup.mjs';
 import { whoisFor, whoisNames } from './whois.mjs';
-import { covered, sharedToo, wanted } from './yes.mjs';
+import { covered, sharedToo, without } from './yes.mjs';
 
 export const OFFLINE = { say: "Claude isn't connected to Flashlit yet.", next: 'connect' };
 
@@ -68,8 +68,9 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
   const chosen = Object.keys(config?.accounts[id] ?? {})[0];
   /** @type {Awaited<ReturnType<typeof accounts>>} */
   let seen = [];
-  /** @type {Awaited<ReturnType<typeof readAccount>> & { yes: number, remote: string | null }} */
+  /** @type {Awaited<ReturnType<typeof readAccount>> & { yes: number, without: number, remote: string | null }} */
   let reading;
+  const skip = without(data, found);
   try {
     if (!chosen) seen = await accounts(cli);
     const account = chosen ?? (seen.length === 1 ? seen[0]?.id : undefined);
@@ -82,12 +83,12 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
       send = false;
     }
     // Without a yes, what is asked about is everything the recipe reads, but a scope's reads the person
-    // didn't choose when they connected it (`yes.mjs`).
-    if (!send) yes = wanted(data, found);
+    // didn't choose when they connected it.
+    if (!send) yes = found.yes;
     // Before the yes, the steps read later go on in the background, so the question comes sooner; what
     // they read of the repo here comes first.
-    const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes, here.remote);
-    reading = { ...read, yes, remote: here.remote };
+    const read = await readAccount(cli, account, new Date(), send ? undefined : 'first', [], yes, here.remote, skip);
+    reading = { ...read, yes, without: skip, remote: here.remote };
     if (chosen) seen = await accounts(cli, reading.answers);
   } catch (error) {
     if (error instanceof Failure && error.status === 401) return signedOut(data, id);
@@ -119,7 +120,7 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
       say: `${read} Nothing has been sent yet.`,
       next: 'confirm_send',
       provider: id,
-      confirm: `Share with Flashlit what I read of the ${what} ${named}: all ${count} of its ${resources}, not only this repo's, ${[found.sends, ...sharedToo(found, yes)].join('; and ')}?`,
+      confirm: `Share with Flashlit what I read of the ${what} ${named}: all ${count} of its ${resources}, not only this repo's, ${[found.sends, ...sharedToo(found, yes, skip)].join('; and ')}?`,
     };
   }
   return { say: `${read} ${await sendReading(here, id, { account, yes }, true)}`, next: 'done', provider: id };
@@ -127,8 +128,9 @@ export async function readProvider(here, id, { send, only, question, yes, stale 
 
 /**
  * Sends the provider's reading kept here of the account the yes was to, when it holds no more than the
- * yes covers, and keeps what Flashlit answered for the panel; '' when none such is kept. `said`: the
- * answer already said what was read; else it says it, naming the account Flashlit's answer names.
+ * yes covers, nor a scope's reads the person has said no to since, and keeps what Flashlit answered for
+ * the panel; '' when none such is kept. `said`: the answer already said what was read; else it says
+ * it, naming the account Flashlit's answer names.
  * @param {Here} here @param {string} id @param {{ account: string | null, yes: number }} asked
  * @param {boolean} [said]
  */
@@ -136,9 +138,11 @@ export async function sendReading(here, id, asked, said = false) {
   const { data, organization, base } = here;
   const files = local.readingFiles(id);
   const kept = local.readJson(join(data, files.kept));
-  if (!kept || !organization || kept.account !== asked.account || (kept.yes ?? 1) > asked.yes) return '';
+  const skip = without(data, recipe(id));
+  const tooMuch = (kept?.yes ?? 1) > asked.yes || (skip > 0 && kept?.without !== skip && (kept?.yes ?? 1) >= skip);
+  if (!kept || !organization || kept.account !== asked.account || tooMuch) return '';
   // How far the yes went and the repo read first are this computer's, not the reading's.
-  const { yes: _, remote: __, ...reading } = kept;
+  const { yes: _, without: ___, remote: __, ...reading } = kept;
   // With it, what the account's domains with no RDAP have in their registry's WHOIS, where the yes
   // covers the lookup (ADR 0102). It never holds the reading back.
   const whois = await whoisFor(data, whoisNames(recipe(id), kept)).catch(() => []);
@@ -157,10 +161,11 @@ export async function sendReading(here, id, asked, said = false) {
   }));
   round(data, id, { outcome: 'sent', signedOut: false, message: 'Read and sent.' });
   const yes = Math.max(covered(data, id), asked.yes);
-  local.updateRun(data, id, { sentAt: now, triedAt: now, problem: null, yes });
+  // What the yes leaves out is kept with it, so a later yes doesn't cover it (`yes.mjs`).
+  local.updateRun(data, id, { sentAt: now, triedAt: now, problem: null, yes, without: skip });
   await here.keepView();
   const found = recipe(id);
-  const synced = `Synced it to Flashlit${scopeAdded(found, stored?.summary, kept.yes ?? 1)}.`;
+  const synced = `Synced it to Flashlit${scopeAdded(found, stored?.summary, kept.yes ?? 1, kept.without ?? 0)}.`;
   if (said) return synced;
   const answered = stored?.summary?.account?.name;
   const count = Array.isArray(reading.answers) ? resourceCount(found, reading) : 0;
@@ -172,12 +177,13 @@ export async function sendReading(here, id, asked, said = false) {
  * What a reading of reads that need a scope added, as Flashlit's summary of it gives it: the plan, and
  * this billing period's use where it was read, as GitHub's "with its plan “pro” and this month's use:
  * 2,243 “Actions Linux Minutes”", or that it added neither, as the CLI's login lacks the scope; nothing
- * for a reading short of those reads, or without a summary (round 11).
+ * for a reading short of those reads or without them, or without a summary (round 11).
  * @param {any} found @param {any} summary @param {number} yes how far the reading went
+ * @param {number} skip the scope's yes it left out (`yes.mjs`)
  */
-function scopeAdded(found, summary, yes) {
+function scopeAdded(found, summary, yes, skip) {
   const [needs, more] = Object.entries(found.more ?? {}).find(([, each]) => each.scope) ?? [];
-  if (!more || Number(needs) > yes || !summary) return '';
+  if (!more || Number(needs) > yes || Number(needs) === skip || !summary) return '';
   if (!summary.plan?.name)
     return `, without its plan or billing: your ${String(found.cli)} login lacks the ${String(more.scope.name)} scope`;
   const used = Array.isArray(summary.usage)

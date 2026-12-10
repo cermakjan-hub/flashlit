@@ -12,7 +12,7 @@ import { list, plain, shown } from './quote.mjs';
 import { untilReadAhead } from './read.mjs';
 import { hasRecipe, recipe, recipeIds, words } from './recipe.mjs';
 import { CATALOG } from './scan.mjs';
-import { covered, sharedToo, wanted } from './yes.mjs';
+import { covered, sharedToo, without } from './yes.mjs';
 
 /**
  * The steps in the order the person meets them (round 5): each service found that connects through a
@@ -133,9 +133,10 @@ const connectAsk = (data, found, rows) => {
   const { name } = found;
   const id = String(found.id);
   const [needs, more] = Object.entries(found.more ?? {}).find(([, each]) => each.scope) ?? [];
-  // Not asked again after a no, as in the panel (`moreToAsk`): the person asks for it in words.
-  const answered = Math.max(covered(data, id), local.state(data).providers[id]?.no ?? 0);
-  const scoped = more && answered < Number(needs) ? more : null;
+  // Not asked once the yes covers it, nor after a no, as in the panel (`moreToAsk`): the person asks
+  // for it in words.
+  const has = covered(data, id) >= Number(needs) && without(data, found) !== Number(needs);
+  const scoped = more && !has && (local.state(data).providers[id]?.no ?? 0) < Number(needs) ? more : null;
   const signIn = found.signIn?.terminal
     ? // Round 9: the person was away, on Remote Control, and could type nothing into a terminal.
       'If the CLI is signed out, it signs in in a terminal on this computer, so only while you are at it.'
@@ -451,7 +452,7 @@ export function sendQuestion(data, key) {
       const { account, resources } = words(each);
       return [
         `Your ${each.name} ${account}, read through your ${each.name} CLI: all of its ${resources}, not only this repo's, ${each.sends}.`,
-        ...sharedToo(each, wanted(data, each)).map((line) => `And ${line}.`),
+        ...sharedToo(each, each.yes, without(data, each)).map((line) => `And ${line}.`),
       ];
     }),
   ];

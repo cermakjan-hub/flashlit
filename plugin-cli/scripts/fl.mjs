@@ -73,7 +73,7 @@ import {
 } from './setup.mjs';
 import * as flashlit from './flashlit.mjs';
 import { autoUpdate, update } from './updates.mjs';
-import { answerMore, covered, moreToAsk, wanted, wantMore } from './yes.mjs';
+import { answerMore, covered, moreToAsk, wantMore } from './yes.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 /** The provider a form from version 0.10 names: it read Vercel alone. */
@@ -248,7 +248,7 @@ async function main(data) {
         if (then.next !== 'send') return print(then);
         const account = 'account' in then && typeof then.account === 'string' ? ` to ${then.account}` : '';
         const accountId = 'accountId' in then && typeof then.accountId === 'string' ? then.accountId : null;
-        askAbout(data, key, 'setup', id, accountId, wanted(data, recipe(id)));
+        askAbout(data, key, 'setup', id, accountId, recipe(id).yes);
         step(data, 'providers', 'done', `${String(name)} is connected`);
         // Read while the person reads the question: it sends nothing, and `send` then only sends. A
         // provider whose reading shows others, as GitHub's does, is read this far first (`untilShown`).

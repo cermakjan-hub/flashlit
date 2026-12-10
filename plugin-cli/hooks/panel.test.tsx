@@ -862,10 +862,259 @@ test('chooses what the rows say on Home, and keeps it beside the fields chosen e
   expect(await ui.find({ type: 'Button', key: 'field-row-vercel-cost' })).toBeUndefined();
   expect((await rowOf(ui, VERCEL_CARD)).said).toBe('USD 3.20 this month');
   expect((await rowOf(ui, SUPABASE_CARD)).said).toBe('Pro · $25/mo · SUPABASE_URL');
-  expect(stored.at(-1)).toMatchObject([
+  // The rows' defaults have the plan's limits since 0.14, and a detail chosen before gained them (ADR 0105).
+  expect(stored.filter(([key]) => key === 'fields-v4').at(-1)).toMatchObject([
     'fields-v4',
-    { ...FIELDS, row: { vercel: ['plan', 'cost'], service: ['status', 'price', 'env'] } },
+    {
+      ...FIELDS,
+      row: { vercel: ['plan', 'limits', 'cost'], service: ['status', 'price', 'limits', 'env'] },
+      detail: { vercel: ['limits'], service: ['limits'] },
+    },
   ]);
+  await ui.unmount();
+});
+
+// ADR 0105: a plan's limits as the dashboard draws them, numbers first, the same on every surface.
+const ACTIONS = {
+  label: 'Actions',
+  figure: '2,476 / 3,000 min',
+  percent: '82%',
+  ratio: 0.825,
+  tone: 'warn',
+  left: '524 min left',
+  share: 'web 0 min',
+  part: '0 min',
+  reached: null,
+};
+const STORAGE = {
+  label: 'Actions storage',
+  figure: '18 / 744 GB-hours',
+  percent: '2%',
+  ratio: 0.024,
+  tone: 'ok',
+  left: '726 GB-hours left',
+  share: 'web 0 GB-hours',
+  part: '0 GB-hours',
+  reached: null,
+};
+/** A plan's limits as Flashlit sends them: each as a line for a panel before 0.14, and as a meter. */
+const limitsRow = (...meters: object[]): Row => ({
+  id: 'limits',
+  label: 'Plan limits',
+  value: { type: 'list', items: ['Actions 2,476 / 3,000 min (82%) · web 0 min'], more: 0, meters },
+});
+const GITHUB_ACCOUNT = {
+  name: 'acme-dev',
+  owner: 'Personal',
+  monthly: '$0.00',
+  plan: 'Pro, $0.00 billed, Pro covered $14.86 of its $18.00 of Actions',
+  reads: 'Connected',
+  figures: {
+    plan: 'Pro',
+    tiles: [
+      { label: 'Billed this month', value: '$0.00', of: null },
+      { label: 'Covered by Pro', value: '$14.86', of: '$18.00' },
+    ],
+    meters: [
+      { ...ACTIONS, share: null, part: null },
+      { ...STORAGE, share: null, part: null },
+    ],
+    note: 'Beyond what Pro includes, GitHub bills the rest, up to your budgets.',
+  },
+};
+/** The panel where web uses GitHub too, with these fields, and its project's cards show its limits. */
+const withGitHub = (rows: Row[]) => {
+  const github = { ...card(cardId(7), 'github', 'GitHub', rows), kind: 'Source code' };
+  const panel = withCards([...(VIEW.projects[0]?.cards ?? []), github]);
+  const provider = {
+    provider: 'github',
+    title: 'GitHub',
+    summary: '1 account · 1 project',
+    monthly: '$0.00',
+    trial: null,
+    accounts: [GITHUB_ACCOUNT],
+    projects: [{ id: WEB, name: 'web', color: 'blue' }],
+    unassigned: 0,
+  };
+  return {
+    ...panel,
+    view: {
+      ...panel.view,
+      providers: [...VIEW.providers, provider],
+      defaults: { ...VIEW.defaults, service: ['price', 'limits'] },
+    },
+  };
+};
+
+test("draws a plan's limits as meters, numbers first, with the project's part, on every surface", async ($, on) => {
+  engine(on, [], withGitHub([textRow('price', 'Pro'), limitsRow(ACTIONS, STORAGE)]));
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    // A bar of characters as wide as the field's column leaves room for, the used part in its tone.
+    const bar = '━'.repeat(28);
+    expect((await ui.find({ type: 'Box', key: `${cardId(7)}-limits` }))?.text).toBe(
+      `Plan limitsActions2,476 / 3,000 min${bar}82%web 0 minActions storage18 / 744 GB-hours${bar}2%web 0 GB-hours`,
+    );
+    const bars = await ui.findAll({ type: 'Text', text: bar });
+    expect(bars.map((each) => each.props)).toMatchObject([{ mono: true }, { mono: true }]);
+    const parts = bars.map((each) => (each.children as { props: object }[]).map((part) => part.props));
+    expect(parts).toMatchObject([
+      [{ color: 'warning' }, { dimColor: true }],
+      [{ color: 'success' }, { dimColor: true }],
+    ]);
+    expect((await ui.find({ type: 'Text', text: /^━{23}$/ }))?.props).toMatchObject({ color: 'warning' });
+    expect((await ui.find({ type: 'Text', text: /^2,476 \/ 3,000 min$/ }))?.props).toMatchObject({
+      weight: 'semibold',
+    });
+    // How much is used in its tone where it is near, and quiet where all is well.
+    expect((await ui.find({ type: 'Text', text: /^82%$/ }))?.props).toMatchObject({ color: 'warning' });
+    expect((await ui.find({ type: 'Text', text: /^2%$/ }))?.props.color).toBeUndefined();
+    await ui.unmount();
+  }
+});
+
+test("says on Home's row what is left of the plan's nearest limit, in its tone once it is near", async ($, on) => {
+  const older = { id: 'limits', label: 'Plan limits', value: { type: 'list', items: ['Actions 82%'], more: 0 } };
+  const cases: [Row[], string][] = [
+    [[textRow('price', 'pro'), limitsRow(ACTIONS, STORAGE)], 'pro · 524 min left'],
+    [[textRow('price', 'pro'), limitsRow(STORAGE)], 'pro · 726 GB-hours left'],
+    [[textRow('price', 'pro'), noneRow('limits', 'Not read yet')], 'pro'],
+    // From a Flashlit before them, the limits are a list with nothing to say in a few words.
+    [[textRow('price', 'pro'), older], 'pro'],
+  ];
+  const cards = cases.map(([rows], index) => card(cardId(index), 'github', 'GitHub', rows));
+  engine(on, [], withCards(cards));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  for (const [index, each] of cards.entries()) expect((await rowOf(ui, each.serviceId)).said).toBe(cases[index]?.[1]);
+  expect((await ui.find({ type: 'Text', text: /^524 min left$/ }))?.props).toMatchObject({ color: 'warning' });
+  expect((await ui.find({ type: 'Text', text: /^726 GB-hours left$/ }))?.props.color).toBeUndefined();
+  await ui.unmount();
+});
+
+test("says a service's account in figures, and each project's own part of its limits", async ($, on) => {
+  engine(on, [], withGitHub([textRow('price', 'Pro'), limitsRow(ACTIONS, STORAGE)]));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  await ui.press({ key: 'service-github' });
+  // Its plan alone beside its name: the figures say the month.
+  expect(await ui.find({ type: 'Text', text: /^Personal · Connected · Pro$/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^Billed this month$/ })).toBeDefined();
+  expect((await ui.find({ type: 'Text', text: /^\$14\.86 of \$18\.00$/ }))?.props).toMatchObject({
+    weight: 'semibold',
+  });
+  // The whole account's use once, as meters across the box, and what the plan does at its limits.
+  expect(await ui.findAll({ type: 'Text', text: /^━{40}$/ })).toHaveLength(2);
+  expect(await ui.find({ type: 'Text', text: /^Beyond what Pro includes/ })).toBeDefined();
+  expect((await ui.find({ type: 'Box', key: `${cardId(7)}-limits` }))?.text).toBe(
+    'Its part, this month0 min Actions · 0 GB-hours Actions storage',
+  );
+  await ui.unmount();
+});
+
+/** A repository's languages as Flashlit sends them: the largest named for a panel before 0.15, and as shares. */
+const LANGUAGES: Row = {
+  id: 'github.languages',
+  label: 'Languages',
+  value: {
+    type: 'list',
+    items: ['TypeScript 87.7%', 'CSS 10.0%', 'Shell 1.5%', 'HTML 0.5%'],
+    more: 1,
+    shares: [
+      { label: 'TypeScript', percent: 87.7, color: '#3178c6' },
+      { label: 'CSS', percent: 10, color: '#663399' },
+      { label: 'Shell', percent: 1.5, color: '#89e051' },
+      { label: 'HTML', percent: 0.5, color: '#e34c26' },
+      { label: 'Dockerfile', percent: 0.3, color: '#384d54' },
+    ],
+  },
+};
+const ALERT = 'https://github.com/acme/web/security/secret-scanning/3';
+/** An open leaked key, shown whether or not its field was chosen (ADR 0106). */
+const LEAKED = {
+  id: 'github.leaks',
+  label: 'Leaked keys',
+  value: {
+    type: 'status',
+    word: 'OpenAI API Key',
+    detail: 'still works, open 3 days · revoke it at OpenAI',
+    tone: 'crit',
+    link: { label: 'Open the alert', href: ALERT },
+  },
+  always: true,
+};
+
+test("draws a repository's languages as one bar in their colours, the largest four named, on every surface", async ($, on) => {
+  const panel = withGitHub([textRow('price', 'Pro'), LANGUAGES]);
+  engine(on, [], {
+    ...panel,
+    view: { ...panel.view, defaults: { ...panel.view.defaults, service: ['github.languages'] } },
+  });
+  await started($);
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface });
+    // As wide as the field's column leaves room for, each language its share of it.
+    expect((await ui.find({ type: 'Box', key: `${cardId(7)}-github.languages` }))?.text).toBe(
+      `Languages${'━'.repeat(38)}● TypeScript 87.7%● CSS 10.0%● Shell 1.5%● HTML 0.5%+1 more`,
+    );
+    const bar = await ui.find({ type: 'Text', text: '━'.repeat(38) });
+    expect(bar?.props).toMatchObject({ mono: true });
+    const parts = (bar?.children as { props: { color?: string }; text?: string }[]).map((part) => part.props.color);
+    expect(parts.slice(0, 3)).toEqual(['#3178c6', '#663399', '#89e051']);
+    expect((await ui.find({ type: 'Text', text: /^━{33}$/ }))?.props).toMatchObject({ color: '#3178c6' });
+    expect((await ui.find({ type: 'Text', text: /^87\.7%$/ }))?.props).toMatchObject({ weight: 'semibold' });
+    await ui.unmount();
+  }
+});
+
+test('shows an open leaked key first on its card and its row, chosen or not, with its alert on the card', async ($, on) => {
+  // Flashlit sends what is wrong first.
+  const panel = withGitHub([LEAKED, textRow('price', 'Pro'), LANGUAGES]);
+  engine(on, [], { ...panel, view: { ...panel.view, defaults: { ...panel.view.defaults, service: ['price'] } } });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect((await ui.find({ type: 'Box', key: `${cardId(7)}-github.leaks` }))?.text).toBe(
+    'Leaked keys✕ OpenAI API Key · still works, open 3 days · revoke it at OpenAIOpen the alert ↗',
+  );
+  expect((await ui.find({ type: 'Link', text: 'Open the alert ↗' }))?.props.href).toBe(ALERT);
+  expect((await ui.find({ type: 'Text', text: /^✕ OpenAI API Key/ }))?.props).toMatchObject({ color: 'error' });
+  expect(await ui.find({ type: 'Box', key: `${cardId(7)}-github.languages` })).toBeUndefined();
+  // Home's row says it in a line, before the fields chosen for rows, with the alert on the card.
+  await ui.press({ key: 'nav-home' });
+  const row = await rowOf(ui, cardId(7));
+  expect(row.said).toBe('✕ OpenAI API Key · still works, open 3 days · revoke it at OpenAI · Pro');
+  expect(await ui.find({ type: 'Link', text: 'Open the alert ↗' })).toBeUndefined();
+  await ui.unmount();
+});
+
+test('adds a field made default since to the fields chosen before it, and not one taken away', async ($, on) => {
+  const stored: unknown[][] = [];
+  const kept = {
+    project: { vercel: ['status'], service: ['price'] },
+    detail: { vercel: ['cost'], service: [] },
+    row: { vercel: ['status'], service: ['price'] },
+  };
+  // The rows were chosen among the limits, and they were taken away; the rest was chosen before them.
+  const offered = { row: { vercel: ['status', 'plan', 'limits'], service: ['status', 'price', 'limits'] } };
+  engine(on, [], withGitHub([textRow('price', 'Pro'), limitsRow(ACTIONS)]), stored, undefined, undefined, undefined, {
+    kept: { 'fields-v4': kept, 'fields-offered': offered },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect((await rowOf(ui, cardId(7))).said).toBe('Pro');
+  expect(stored.filter(([key]) => key === 'fields-v4').at(-1)).toEqual([
+    'fields-v4',
+    {
+      project: { vercel: ['status'], service: ['price', 'limits'] },
+      detail: { vercel: ['cost', 'limits'], service: ['limits'] },
+      row: { vercel: ['status'], service: ['price'] },
+    },
+  ]);
+  expect(stored.at(-1)).toMatchObject(['fields-offered', { row: { service: ['status', 'price', 'limits'] } }]);
   await ui.unmount();
 });
 

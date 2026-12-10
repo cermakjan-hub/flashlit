@@ -52,10 +52,43 @@ type Step = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 const VSCODE_SPACE: Record<Step, number> = { xs: 0.35, sm: 0.5, md: 0.75, lg: 1, xl: 1.5 };
 
 type Tone = 'ok' | 'warn' | 'crit' | 'neutral';
+/**
+ * A plan's limit as a meter draws it (ADR 0105): `Actions`, `2,476 / 3,000 min`, `82%`, `524 min left`;
+ * this one's part, `nase.app 0 min` and `0 min`; and once reached, what that does.
+ */
+interface Meter {
+  label: string;
+  figure: string;
+  percent: string;
+  ratio: number;
+  tone: Tone;
+  left: string;
+  share: string | null;
+  part: string | null;
+  reached: string | null;
+}
+/** An account's month in figures: `Billed this month $0.00`, `Covered by Pro $14.86 of $18.00`. */
+interface Figures {
+  plan: string | null;
+  tiles: { label: string; value: string; of: string | null }[];
+  meters: Meter[];
+  note: string | null;
+}
+/** One part of a whole, such as a repository's language: `TypeScript`, `87.7` and its colour (ADR 0106). */
+interface Share {
+  label: string;
+  percent: number;
+  color: string;
+}
 type CardValue =
   | { type: 'text'; text: string; mono: boolean; note?: string }
-  | { type: 'status'; word: string; detail: string; tone: Tone }
-  | { type: 'list'; items: string[]; more: number }
+  /** `link` is where to act on it, such as a leaked key's alert. */
+  | { type: 'status'; word: string; detail: string; tone: Tone; link?: { label: string; href: string } }
+  /**
+   * A plan's limits have `meters` and a repository's languages `shares`, absent from a Flashlit before
+   * them, which says each as an item.
+   */
+  | { type: 'list'; items: string[]; more: number; meters?: Meter[]; shares?: Share[] }
   | { type: 'metric'; total: string; days: (number | null)[] }
   | {
       type: 'keys';
@@ -129,6 +162,8 @@ interface ViewProvider {
     spent?: Spent | null;
     plan: string | null;
     reads: string;
+    /** Absent from a Flashlit before them, whose `plan` says the month. */
+    figures?: Figures | null;
   }[];
   projects: { id: string; name: string; color: Color }[];
   /** The provider's pages for its plan and its API keys; absent from a Flashlit that doesn't say. */
@@ -286,20 +321,22 @@ const BUSY: Record<Action | Errand, string> = {
   org: 'Renaming the organization…',
 };
 
-// A row says whether the service works and what it's paid for (ADR 0095), and of a domain what it costs
-// and when it renews. A service's detail compares its projects: cost, deploys and keys first, where a
-// provider has them.
+// A row says whether the service works, what it's paid for (ADR 0095) and what is left of its plan's
+// nearest limit (ADR 0105), and of a domain what it costs and when it renews. A service's detail
+// compares its projects: cost, each one's part of the limits, deploys and keys, where a provider has them.
 const ROW_DEFAULTS: Record<CardType, string[]> = {
-  vercel: ['status', 'plan'],
-  service: ['status', 'price'],
+  vercel: ['status', 'plan', 'limits'],
+  service: ['status', 'price', 'limits'],
   domain: ['price', 'renews'],
 };
 const DETAIL_DEFAULTS: Record<CardType, string[]> = {
-  vercel: ['status', 'cost', 'deployments', 'keys'],
-  service: ['status', 'price', 'cost', 'keys', 'env'],
+  vercel: ['status', 'cost', 'limits', 'deployments', 'keys'],
+  service: ['status', 'price', 'cost', 'limits', 'keys', 'env'],
   // A domain is no service with a detail of its own.
   domain: [],
 };
+/** The defaults the panel offered, kept to tell a new one, which joins a choice kept before it (ADR 0105). */
+const OFFERED_KEY = 'fields-offered';
 
 /** What the field picker calls each type's cards. */
 const CARD_TYPES: Record<CardType, string> = {
@@ -360,6 +397,8 @@ let changingHome: { token: string; projects: Set<string>; team: boolean } | null
 /** The one field the person is writing in, and the text so far: a new name or a token's note. */
 let writing: { key: string; text: string } | null = null;
 let chosen: Chosen | null = null;
+/** The defaults offered as the panel last kept them; null where none were kept yet. */
+let offered: Chosen | null = null;
 let serviceSearch = '';
 /** This plugin's version, from its plugin.json, read at session start. */
 let ownVersion: string | null = null;
@@ -481,6 +520,7 @@ async function reload($: EngineInterface): Promise<void> {
   data = asPanel(await fl($, ['panel', await $.session.cwd()], SHORT_MS));
   // No answer: say why, when the folder or Node.js is the reason, rather than read on for ever.
   runProblem = data ? null : await whyNoAnswer($);
+  if (data?.view) await offerNewDefaults($, data.view);
   // The first view decides where the panel opens: the repo's project, else Home.
   if (data?.view && place === null) {
     const mine = repoProject(data);
@@ -662,7 +702,7 @@ function back($: EngineInterface): void {
   });
 }
 
-function chosenOf(view: View): Chosen {
+function chosenOf(view: View, over = chosen): Chosen {
   const { vercel } = view.defaults;
   return {
     // The dashboard's defaults, with a Vercel project's keys too: the panel is where they are chosen
@@ -670,11 +710,32 @@ function chosenOf(view: View): Chosen {
     project: {
       ...view.defaults,
       vercel: vercel.includes('keys') ? vercel : [...vercel, 'keys'],
-      ...chosen?.project,
+      ...over?.project,
     },
-    row: { ...ROW_DEFAULTS, ...chosen?.row },
-    detail: { ...DETAIL_DEFAULTS, ...chosen?.detail },
+    row: { ...ROW_DEFAULTS, ...over?.row },
+    detail: { ...DETAIL_DEFAULTS, ...over?.detail },
   };
+}
+
+/**
+ * Adds to a kept choice each default the panel hadn't offered, the rest of it standing, as the dashboard
+ * does (ADR 0105). One kept before 0.14 had every default of today but the plan's limits.
+ */
+async function offerNewDefaults($: EngineInterface, view: View): Promise<void> {
+  if (!chosen) return;
+  const defaults = chosenOf(view, null);
+  for (const where of ['project', 'row', 'detail'] as const) {
+    for (const [type, ids] of Object.entries(defaults[where]) as [CardType, string[]][]) {
+      // A list never chosen has the defaults already.
+      const list: unknown = chosen[where]?.[type];
+      const known = offered?.[where]?.[type] ?? ids.filter((id) => id !== 'limits');
+      const fresh = ids.filter((id) => !known.includes(id) && Array.isArray(list) && !list.includes(id));
+      if (!Array.isArray(list) || fresh.length === 0) continue;
+      chosen = { ...chosen, [where]: { ...chosen[where], [type]: [...list, ...fresh] } };
+      await $.store.set(FIELDS_KEY, chosen);
+    }
+  }
+  if (JSON.stringify(offered) !== JSON.stringify(defaults)) await $.store.set(OFFERED_KEY, (offered = defaults));
 }
 
 /** A project's cards, with its domains at their places among them. */
@@ -687,12 +748,13 @@ function fieldsFor(view: View, where: Picking, type: CardType): string[] {
   return chosenOf(view)[where][type];
 }
 
-/** Turns one field on or off, kept on this computer across sessions. */
+/** Turns one field on or off, kept on this computer across sessions with the defaults it was chosen among. */
 async function toggleField($: EngineInterface, view: View, where: Picking, type: CardType, id: string) {
   const base = chosenOf(view);
   const list = base[where][type];
   const flipped = list.includes(id) ? list.filter((each) => each !== id) : [...list, id];
   chosen = { ...base, [where]: { ...base[where], [type]: flipped } };
+  await $.store.set(OFFERED_KEY, (offered = chosenOf(view, null)));
   await $.store.set(FIELDS_KEY, chosen);
   $.ui.invalidate('ui.render');
 }
@@ -834,6 +896,8 @@ export const register: Register = (on) => {
     if (isObject(kept) && isObject(kept.project) && isObject(kept.detail)) {
       chosen = { row: ROW_DEFAULTS, ...kept } as unknown as Chosen;
     }
+    const before = await $.store.get(OFFERED_KEY);
+    offered = isObject(before) ? (before as unknown as Chosen) : null;
     autoUpdateDeclined = (await $.store.get(AUTO_UPDATE_DECLINED)) === true;
     const dismissed = await $.store.get(UPDATE_DISMISSED);
     dismissedVersion = typeof dismissed === 'string' ? dismissed : null;
@@ -1255,28 +1319,34 @@ export const register: Register = (on) => {
      * A rounded box that is not pressed itself, such as a notice or an account: what it says on the
      * left, and what it offers on the right. No hover, so only what can be pressed answers the pointer.
      */
-    const boxed = (key: string, border: 'suggestion' | 'subtle', left: RenderChildren, right: RenderChildren) => (
+    const boxed = (
+      key: string,
+      border: 'suggestion' | 'subtle',
+      left: RenderChildren,
+      right: RenderChildren,
+      below: RenderChildren = null,
+    ) => (
       <Box
         key={key}
-        flexDirection="row"
-        alignItems="center"
-        justifyContent="space-between"
-        gap={1}
-        flexWrap="wrap"
+        flexDirection="column"
+        gap={space('sm')}
         borderStyle="round"
         borderColor={border}
         borderDimColor={border === 'subtle'}
         paddingX={1}
         paddingY={space('xs')}
       >
-        <Box flexDirection="column" flexShrink={1}>
-          {left}
-        </Box>
-        {right ? (
-          <Box flexDirection="row" gap={1} alignItems="center">
-            {right}
+        <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
+          <Box flexDirection="column" flexShrink={1}>
+            {left}
           </Box>
-        ) : null}
+          {right ? (
+            <Box flexDirection="row" gap={1} alignItems="center">
+              {right}
+            </Box>
+          ) : null}
+        </Box>
+        {below}
       </Box>
     );
     /**
@@ -1481,6 +1551,104 @@ export const register: Register = (on) => {
       </Box>
     );
 
+    /** A tone's colour where it says the limit is near, and none where all is well. */
+    const nearColor = (tone: Tone) => (tone === 'warn' || tone === 'crit' ? TONES[tone].color : undefined);
+    /**
+     * A plan's limit as every surface draws it (ADR 0105): its label and figure, then a bar of characters,
+     * so the desktop app, VS Code and the terminal draw the same, its used part in its tone, then this
+     * one's part of the account's figure and what reaching the limit does.
+     */
+    const meterOf = (meter: Meter, width: number) => {
+      const cells = Math.max(8, Math.min(40, width));
+      const used = meter.ratio > 0 ? Math.max(1, Math.min(cells, Math.round(meter.ratio * cells))) : 0;
+      const under = [meter.share, meter.reached].filter(Boolean).join(' · ');
+      return (
+        <Box key={meter.label} flexDirection="column">
+          <Box flexDirection="row" justifyContent="space-between" gap={1} flexWrap="wrap">
+            <Text>{meter.label}</Text>
+            <Text tabular weight="semibold">
+              {meter.figure}
+            </Text>
+          </Box>
+          <Box flexDirection="row" justifyContent="space-between" gap={1}>
+            <Text mono wrap="truncate-end">
+              <Text color={TONES[meter.tone].color}>{'━'.repeat(used)}</Text>
+              <Text dimColor>{'━'.repeat(cells - used)}</Text>
+            </Text>
+            <Text size="footnote" tabular weight="semibold" color={nearColor(meter.tone)}>
+              {meter.percent}
+            </Text>
+          </Box>
+          {under ? meta(under) : null}
+        </Box>
+      );
+    };
+    /**
+     * A whole as its parts, such as a repository's languages (ADR 0106): one bar of characters, each part
+     * in its colour, so every surface draws the same, then the largest four with their shares.
+     */
+    const sharesOf = (shares: Share[], more: number, width: number) => {
+      const cells = Math.max(8, Math.min(40, width));
+      let start = 0;
+      let sum = 0;
+      const bar = shares.map((share) => {
+        sum += share.percent;
+        const end = Math.min(cells, Math.round((sum / 100) * cells));
+        const part = (
+          <Text key={share.label} color={share.color}>
+            {'━'.repeat(Math.max(0, end - start))}
+          </Text>
+        );
+        start = Math.max(start, end);
+        return part;
+      });
+      return (
+        <Box flexDirection="column" gap={space('xs')}>
+          <Text mono wrap="truncate-end">
+            {bar}
+            <Text dimColor>{'━'.repeat(Math.max(0, cells - start))}</Text>
+          </Text>
+          <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+            {shares.slice(0, 4).map((share) => (
+              <Text key={share.label} size="footnote">
+                <Text color={share.color}>●</Text> <Text dimColor>{share.label}</Text>{' '}
+                <Text tabular weight="semibold">
+                  {share.percent > 0 && share.percent < 0.1 ? '<0.1%' : `${share.percent.toFixed(1)}%`}
+                </Text>
+              </Text>
+            ))}
+            {more > 0 ? meta(`+${String(more)} more`) : null}
+          </Box>
+        </Box>
+      );
+    };
+    /** An account's month in figures, numbers first, then the whole account's limits as meters (ADR 0105). */
+    const figuresOf = ({ tiles, meters, note }: Figures) => [
+      <Box key="tiles" flexDirection="row" gap={3} flexWrap="wrap">
+        {tiles.map((tile) => (
+          <Box key={tile.label} flexDirection="column">
+            {meta(tile.label)}
+            <Text size="heading" weight="semibold" tabular>
+              {tile.value}
+              {tile.of ? <Text dimColor> of {tile.of}</Text> : null}
+            </Text>
+          </Box>
+        ))}
+      </Box>,
+      ...meters.map((meter) => meterOf(meter, columns - 14)),
+      note ? <Box key="note">{meta(note)}</Box> : null,
+    ];
+
+    /** A status in its tone, its word and what it says of it; a card adds where to act on it. */
+    const statusOf = (value: Extract<CardValue, { type: 'status' }>) => {
+      const tone = TONES[value.tone];
+      return (
+        <Text color={tone.color} weight="medium">
+          {tone.mark} {value.word}
+          {value.detail ? <Text dimColor> · {value.detail}</Text> : null}
+        </Text>
+      );
+    };
     /** A field's value as the dashboard draws each kind. */
     const valueOf = (value: CardValue, card: ViewCard): RenderChildren => {
       switch (value.type) {
@@ -1493,17 +1661,23 @@ export const register: Register = (on) => {
           );
         case 'none':
           return <Text dimColor>{value.text}</Text>;
-        case 'status': {
-          const tone = TONES[value.tone];
-          return (
-            <Text color={tone.color} weight="medium">
-              {tone.mark} {value.word}
-              {value.detail ? <Text dimColor> · {value.detail}</Text> : null}
-            </Text>
+        case 'status':
+          return value.link ? (
+            <Box flexDirection="column" alignItems="flex-start">
+              {statusOf(value)}
+              <Link href={value.link.href} label={`${value.link.label} ↗`} />
+            </Box>
+          ) : (
+            statusOf(value)
           );
-        }
         case 'list':
-          return (
+          if (value.shares?.length) return sharesOf(value.shares, value.more, columns - labelWidth - 4);
+          return value.meters?.length ? (
+            <Box flexDirection="column" gap={space('sm')}>
+              {value.meters.map((meter) => meterOf(meter, columns - labelWidth - 14))}
+              {value.more > 0 ? meta(`+${value.more} more in its detail`) : null}
+            </Box>
+          ) : (
             <Text mono>
               {value.items.join(', ')}
               {value.more > 0 ? <Text dimColor> +{value.more} more</Text> : null}
@@ -1673,14 +1847,23 @@ export const register: Register = (on) => {
           {note ? meta(note) : null}
           {shown.length === 0 && !note
             ? meta('No fields chosen: pick some with Fields.')
-            : shown.map((each) =>
-                field(
+            : shown.map((each) => {
+                // In a service's detail, its account's block has the limits: a project says its part.
+                const meters = each.value.type === 'list' ? (each.value.meters ?? []) : [];
+                const parts = options.head && meters[0]?.part ? meters : null;
+                return field(
                   `${card.serviceId}-${each.id}`,
-                  each.label,
+                  parts ? 'Its part, this month' : each.label,
                   // A Vercel card's plan, or another service's plan and price.
-                  each.id === 'plan' || each.id === 'price' ? planOf(each.value, card) : valueOf(each.value, card),
-                ),
-              )}
+                  parts ? (
+                    <Text>{parts.map((meter) => `${meter.part ?? ''} ${meter.label}`).join(' · ')}</Text>
+                  ) : each.id === 'plan' || each.id === 'price' ? (
+                    planOf(each.value, card)
+                  ) : (
+                    valueOf(each.value, card)
+                  ),
+                );
+              })}
           {[card.add, card.manage].map((page) =>
             page ? <Link key={page.href} href={page.href} label={`${page.label} ↗`} /> : null,
           )}
@@ -1909,6 +2092,17 @@ export const register: Register = (on) => {
             return value.items.length > 0 ? plural(value.items.length + value.more, 'key') : null;
           case 'metric':
             return `${value.total} ${label.toLowerCase()}`;
+          case 'list': {
+            // A plan's limits say what is left of the nearest, in its tone once it is near (ADR 0105).
+            const [nearest] = value.meters ?? [];
+            if (nearest) return <Text color={nearColor(nearest.tone)}>{nearest.left}</Text>;
+            // Parts of a whole say the largest, "TypeScript 87.7%"; the card draws the bar (ADR 0106).
+            if (value.shares?.length) return value.items[0] ?? null;
+            return id === 'limits' ? null : valueOf(value, card);
+          }
+          case 'status':
+            // A row says it in a line; where to act on it is on the card.
+            return statusOf(value);
           case 'text': {
             // An amount alone would read as a monthly price (round 4), and a team's plan as each project's.
             if (id === 'cost' && /\d$/.test(value.text)) return `${value.text} this month`;
@@ -2141,19 +2335,22 @@ export const register: Register = (on) => {
           {provider && provider.accounts.length > 0 ? (
             <Box flexDirection="column" gap={space('xs')}>
               {section('Accounts')}
-              {provider.accounts.map((account) =>
-                boxed(
+              {provider.accounts.map(({ figures, ...account }) => {
+                // With its figures, its plan alone: they say the month.
+                const plan = figures ? figures.plan : account.plan;
+                return boxed(
                   `account-${account.name}-${account.owner}`,
                   'subtle',
                   [
                     <Text key="name" weight="semibold">
                       {account.name}
                     </Text>,
-                    meta(`${account.owner} · ${account.reads}${account.plan ? ` · ${account.plan}` : ''}`),
+                    meta(`${account.owner} · ${account.reads}${plan ? ` · ${plan}` : ''}`),
                   ],
                   perMonth(account.monthly, account.spent),
-                ),
-              )}
+                  figures ? figuresOf(figures) : null,
+                );
+              })}
             </Box>
           ) : null}
           {current.provider === 'vercel' ? tokenHomes() : null}
